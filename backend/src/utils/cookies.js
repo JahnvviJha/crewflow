@@ -21,6 +21,15 @@ function createCookieHelpers(config) {
     });
   }
 
+  function setDemoAccessCookie(res, demoAccessToken) {
+    res.cookie(ACCESS_COOKIE_NAME, demoAccessToken, {
+      ...baseOptions,
+      maxAge: config.demoMode?.sessionMaxAgeMs || 30 * 60 * 1000,
+    });
+    // Ensure demo sessions never carry a refresh token cookie.
+    res.clearCookie(REFRESH_COOKIE_NAME, baseOptions);
+  }
+
   function clearAuthCookies(res) {
     // Clearing cookies requires matching path/domain/secure/sameSite attributes.
     res.clearCookie(ACCESS_COOKIE_NAME, baseOptions);
@@ -32,6 +41,7 @@ function createCookieHelpers(config) {
     REFRESH_COOKIE_NAME,
     baseOptions,
     setAuthCookies,
+    setDemoAccessCookie,
     clearAuthCookies,
   };
 }

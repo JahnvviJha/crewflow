@@ -363,7 +363,8 @@ describe("Express foundation HTTP behavior", () => {
         }
       }
     }
-    assert.equal(documentedOps.length, 31);
+    assert.equal(documentedOps.length, 32);
+    assert.ok(documentedOps.includes("POST /api/auth/demo-login"));
     assert.ok(documentedOps.includes("POST /api/auth/refresh"));
     assert.ok(documentedOps.includes("POST /api/employees/me/avatar"));
     assert.ok(documentedOps.includes("GET /api/tasks/kanban"));

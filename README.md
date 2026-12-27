@@ -7,7 +7,7 @@
 - **Web App:** https://crewflow-five.vercel.app/
 - **API Docs (Swagger UI):** https://crewflow-api.onrender.com/api/docs/
 
-> **Access & Free-Tier Notes:** CrewFlow has no public registration; the hosted workspace requires authentication. No administrator or employee passwords are published here to prevent shared-account lockouts or accidental data changes — **a guided demonstration or demo access is available on request**. Hosted on free tiers (**Vercel Hobby**, **Render Free**, **MongoDB Atlas M0**), so the first request after ~15 minutes of inactivity may take 30–60 seconds to wake (or briefly return a transient `502` while Render restarts). Avatar uploads are intentionally disabled on the public deployment (returning `503` with initials fallback).
+> **Access & Free-Tier Notes:** CrewFlow has no public registration and publishes no real administrator or employee passwords. Once enabled on the live deployment, visitors will be able to use one-click **Admin Demo** and **Employee Demo** buttons on the sign-in page backed by short-lived (`30m`), access-only HTTP-only cookie sessions (**no refresh tokens**), server-enforced read-only access (`403` on mutations), and an environment-controlled `DEMO_MODE_ENABLED` kill switch. Private non-demo administrator accounts are hidden from demo responses. Hosted on free tiers (**Vercel Hobby**, **Render Free**, **MongoDB Atlas M0**), so the first request after ~15 minutes of inactivity may take 30–60 seconds to wake (or briefly return a transient `502` while Render restarts). Avatar uploads are intentionally disabled on the public deployment (returning `503` with initials fallback).
 
 ---
 
@@ -40,8 +40,9 @@ Small teams often track staff directories, department ownership, and task progre
 - **CSRF / Origin protection** validating `Origin`/`Referer` headers on cookie-authenticated mutating requests.
 - **Concurrent-safe optimistic UI updates** on Kanban status changes with per-task rollback so a failed request reverts only that card without overwriting simultaneous moves of other tasks.
 - **Single-flight token refresh interceptor** coordinating concurrent `401` responses into one `POST /api/auth/refresh` request while guarding against infinite loops and mid-refresh logouts.
-- **Route-level code splitting** using `React.lazy` and `Suspense` (entry JS bundle reduced from 625.02 kB to 467.89 kB).
-- **OpenAPI 3.0.3 & Swagger UI** generated from `backend/docs/openapi.yaml` and served at `/api/docs`.
+- **Read-only public demo mode (feature-flagged):** `POST /api/auth/demo-login` (when `DEMO_MODE_ENABLED=true`) issues short-lived (`30m`) access-only JWT cookies (`typ: "demo_access"`, `demo: true`, no refresh token, zero DB writes on login) for dedicated `isDemo: true` accounts. `requireWritableSession` blocks every non-safe HTTP method (`403`), shared visibility filters redact private non-demo admins across all demo read paths, and disabling `DEMO_MODE_ENABLED` immediately invalidates active demo sessions.
+- **Route-level code splitting** using `React.lazy` and `Suspense` (entry JS bundle reduced from 625.02 kB to 469.91 kB, ~24.8% smaller raw / ~20.2% smaller gzip vs 192.58 kB → 153.60 kB).
+- **OpenAPI 3.0.3 & Swagger UI** generated from `backend/docs/openapi.yaml` (32 documented operations) and served at `/api/docs`.
 
 ---
 
@@ -204,6 +205,12 @@ COOKIE_DOMAIN=
 # Optional — omit to leave avatar uploads returning graceful 503 with initials fallback
 IMAGEKIT_PRIVATE_KEY=
 
+# Optional — public read-only demo mode (disabled by default)
+DEMO_MODE_ENABLED=false
+DEMO_ADMIN_EMAIL=
+DEMO_EMPLOYEE_EMAIL=
+DEMO_SESSION_TTL=30m
+
 # Local seed credentials (required only for npm run seed)
 SEED_ADMIN_EMAIL=admin@crewflow.local
 SEED_ADMIN_PASSWORD=<replace-with-local-admin-password>
@@ -281,6 +288,7 @@ npm run build
 
 - **Standalone MongoDB (no transactions):** Operations such as task cascade cleanup and last-active-admin rollback use careful ordering and compensating checks rather than multi-document ACID transactions.
 - **Task-scoped activity history:** `TaskActivity` records are deleted when their parent task is deleted; this is not an immutable compliance audit log.
+- **Public read-only demo sessions:** When `DEMO_MODE_ENABLED=true`, demo visitors receive a short-lived (`30m`) access-only `demo_access` cookie with no refresh token, preventing concurrent recruiters from conflicting over single-session refresh rotation. Every mutating endpoint returns `403` server-side.
 - **Access token window after logout:** Because access tokens are stateless JWTs, a copied raw access token remains valid until its `15m` expiration after logout (refresh tokens are revoked immediately; deactivation and password changes also invalidate access tokens immediately via `tokenVersion` and `passwordChangedAt`).
 - **Minor login timing difference:** Unknown emails currently return without running a dummy bcrypt comparison.
 - **ImageKit avatar storage (optional):** Validated locally with real `IMAGEKIT_PRIVATE_KEY` credentials (upload, HTTPS retrieval, replacement, and old-file deletion) using `@imagekit/nodejs` v7. Intentionally omitted on the public demo deployment, where uploads return a graceful `503` with initials fallback.

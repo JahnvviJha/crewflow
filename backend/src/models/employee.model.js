@@ -99,6 +99,10 @@ const employeeSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    isDemo: {
+      type: Boolean,
+      default: false,
+    },
   },
   {
     timestamps: true,

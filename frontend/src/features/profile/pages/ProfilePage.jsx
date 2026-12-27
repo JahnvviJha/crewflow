@@ -34,6 +34,7 @@ export default function ProfilePage() {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const user = useSelector((state) => state.auth.user);
+  const isDemo = Boolean(user?.isDemo);
 
   const fileInputRef = useRef(null);
   const [selectedFile, setSelectedFile] = useState(null);
@@ -195,17 +196,29 @@ export default function ProfilePage() {
                   ref={fileInputRef}
                   type="file"
                   accept="image/jpeg,image/png,image/webp"
+                  disabled={isDemo}
                   onChange={handleFileChange}
                   className="sr-only"
                   id="avatar-file-input"
                 />
                 <label
                   htmlFor="avatar-file-input"
-                  className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3 text-xs font-medium text-[var(--cf-text)] hover:bg-[var(--cf-surface-muted)]"
+                  aria-disabled={isDemo || undefined}
+                  title={isDemo ? "Disabled in read-only demo mode" : undefined}
+                  className={`inline-flex h-9 items-center gap-2 rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3 text-xs font-medium text-[var(--cf-text)] ${
+                    isDemo
+                      ? "cursor-not-allowed opacity-50"
+                      : "cursor-pointer hover:bg-[var(--cf-surface-muted)]"
+                  }`}
                 >
                   <Camera className="h-3.5 w-3.5" />
                   Choose image
                 </label>
+                {isDemo && (
+                  <span className="text-xs text-[var(--cf-text-muted)]">
+                    Disabled in read-only demo mode.
+                  </span>
+                )}
 
                 {selectedFile && (
                   <>
@@ -266,6 +279,7 @@ export default function ProfilePage() {
               <Input
                 label="Full name"
                 required
+                disabled={isDemo}
                 error={errors.name?.message}
                 {...register("name", {
                   required: "Name is required",
@@ -277,6 +291,7 @@ export default function ProfilePage() {
               <Textarea
                 label="Bio"
                 rows={3}
+                disabled={isDemo}
                 placeholder="Share a short note about your role or focus areas..."
                 error={errors.bio?.message}
                 {...register("bio", {
@@ -284,11 +299,19 @@ export default function ProfilePage() {
                 })}
               />
 
-              <div className="flex justify-end">
+              <div className="flex items-center justify-between gap-3">
+                {isDemo ? (
+                  <span className="text-xs text-[var(--cf-text-muted)]">
+                    Profile editing is disabled in read-only demo mode.
+                  </span>
+                ) : (
+                  <span />
+                )}
                 <Button
                   type="submit"
                   isLoading={isSavingProfile}
-                  disabled={!isDirty}
+                  disabled={isDemo || !isDirty}
+                  title={isDemo ? "Disabled in read-only demo mode" : undefined}
                 >
                   Save profile
                 </Button>

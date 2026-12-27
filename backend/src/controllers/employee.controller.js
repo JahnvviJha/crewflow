@@ -14,7 +14,8 @@ function createEmployeeController(config) {
     const result = await employeeService.listEmployees(
       req.query,
       filter,
-      search
+      search,
+      req.employee
     );
     res
       .status(200)

@@ -3,6 +3,7 @@ const departmentController = require("../controllers/department.controller");
 const {
   createAuthMiddleware,
   requirePasswordChanged,
+  requireWritableSession,
 } = require("../middlewares/auth.middleware");
 const { requireRole } = require("../middlewares/role.middleware");
 
@@ -10,7 +11,7 @@ function createDepartmentRouter(config) {
   const router = express.Router();
   const authenticate = createAuthMiddleware(config);
 
-  router.use(authenticate, requirePasswordChanged);
+  router.use(authenticate, requirePasswordChanged, requireWritableSession);
 
   router.get("/", departmentController.listDepartments);
   router.post("/", requireRole("admin"), departmentController.createDepartment);

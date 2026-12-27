@@ -24,6 +24,7 @@ import TaskActivitySection from "./TaskActivitySection";
 export default function TaskDetailsModal({
   taskId,
   isAdmin,
+  isDemo = false,
   isUpdatingStatus,
   onClose,
   onStatusChange,
@@ -177,17 +178,31 @@ export default function TaskDetailsModal({
           {/* Admin actions */}
           {isAdmin && (
             <div className="flex flex-wrap items-center gap-2 border-b border-[var(--cf-border)] pb-4">
-              <Button variant="secondary" size="sm" onClick={() => onEdit(task)}>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={isDemo}
+                title={isDemo ? "Disabled in read-only demo mode" : undefined}
+                onClick={() => onEdit(task)}
+              >
                 <Pencil className="h-3.5 w-3.5" />
                 Edit task
               </Button>
-              <Button variant="secondary" size="sm" onClick={() => onAssign(task)}>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={isDemo}
+                title={isDemo ? "Disabled in read-only demo mode" : undefined}
+                onClick={() => onAssign(task)}
+              >
                 <UserPlus className="h-3.5 w-3.5" />
                 Reassign
               </Button>
               <Button
                 variant="ghost"
                 size="sm"
+                disabled={isDemo}
+                title={isDemo ? "Disabled in read-only demo mode" : undefined}
                 className="ml-auto text-[var(--cf-danger)] hover:bg-[var(--cf-danger-soft)] hover:text-[var(--cf-danger)]"
                 onClick={() => onDelete(task)}
               >

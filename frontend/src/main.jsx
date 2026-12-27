@@ -9,6 +9,7 @@ import { queryClient } from "./app/queryClient";
 import {
   advanceAuthEpoch,
   configureAuthInterceptor,
+  setDemoSessionMode,
 } from "./api/axiosClient";
 import { ToastProvider } from "./components/ui/Toast";
 import { sessionExpired } from "./features/auth/state/authSlice";
@@ -16,6 +17,7 @@ import { sessionExpired } from "./features/auth/state/authSlice";
 configureAuthInterceptor({
   onExpired: () => {
     advanceAuthEpoch();
+    setDemoSessionMode(false);
     queryClient.cancelQueries();
     queryClient.clear();
     store.dispatch(sessionExpired());

@@ -5,6 +5,7 @@ const Employee = require("../models/employee.model");
 const ApiError = require("../utils/ApiError");
 const { escapeRegex } = require("../utils/regex");
 const { assertValidObjectId, parsePagination } = require("../utils/validation");
+const { shouldHideUserFromDemo } = require("../utils/demoVisibility");
 const {
   formatDateValue,
   recordActivity,
@@ -17,12 +18,12 @@ const KANBAN_LIMIT_PER_COLUMN = 100;
 const TASK_POPULATE = [
   {
     path: "assignedTo",
-    select: "name jobTitle avatar status role department",
+    select: "name jobTitle avatar status role isDemo department",
     populate: { path: "department", select: "name" },
   },
   {
     path: "createdBy",
-    select: "name jobTitle avatar role status",
+    select: "name jobTitle avatar role status isDemo",
   },
 ];
 
@@ -48,8 +49,11 @@ function isTaskOverdue(task, startOfToday = getStartOfTodayUTC()) {
   return !Number.isNaN(due.getTime()) && due < startOfToday;
 }
 
-function sanitizeUserSummary(user) {
+function sanitizeUserSummary(user, requester = null) {
   if (!user || typeof user !== "object" || !user._id) {
+    return null;
+  }
+  if (shouldHideUserFromDemo(user, requester)) {
     return null;
   }
   return {
@@ -62,14 +66,15 @@ function sanitizeUserSummary(user) {
   };
 }
 
-function serializeTask(task, startOfToday = getStartOfTodayUTC()) {
+function serializeTask(task, startOfToday = getStartOfTodayUTC(), requester = null) {
   const assignee = task.assignedTo;
   const dept =
     assignee &&
     typeof assignee === "object" &&
     assignee.department &&
     typeof assignee.department === "object" &&
-    assignee.department._id
+    assignee.department._id &&
+    !shouldHideUserFromDemo(assignee, requester)
       ? { _id: assignee.department._id, name: assignee.department.name }
       : null;
 
@@ -79,11 +84,13 @@ function serializeTask(task, startOfToday = getStartOfTodayUTC()) {
     description: task.description || "",
     status: task.status,
     priority: task.priority,
-    assignedTo: sanitizeUserSummary(assignee),
-    assigneeInactive: Boolean(assignee && assignee.status === "inactive"),
+    assignedTo: sanitizeUserSummary(assignee, requester),
+    assigneeInactive: Boolean(
+      assignee && !shouldHideUserFromDemo(assignee, requester) && assignee.status === "inactive"
+    ),
     // Derived from current employee department membership (not historical).
     department: dept,
-    createdBy: sanitizeUserSummary(task.createdBy),
+    createdBy: sanitizeUserSummary(task.createdBy, requester),
     dueDate: task.dueDate || null,
     completedAt: task.completedAt || null,
     isOverdue: isTaskOverdue(task, startOfToday),
@@ -248,7 +255,7 @@ async function listTasks(query, parsed, requester) {
   ]);
 
   return {
-    tasks: tasks.map((task) => serializeTask(task, startOfToday)),
+    tasks: tasks.map((task) => serializeTask(task, startOfToday, requester)),
     pagination: {
       total,
       page,
@@ -282,9 +289,9 @@ async function getKanbanTasks(requester) {
   ]);
 
   return {
-    todo: todo.map((t) => serializeTask(t, startOfToday)),
-    inProgress: inProgress.map((t) => serializeTask(t, startOfToday)),
-    completed: completed.map((t) => serializeTask(t, startOfToday)),
+    todo: todo.map((t) => serializeTask(t, startOfToday, requester)),
+    inProgress: inProgress.map((t) => serializeTask(t, startOfToday, requester)),
+    completed: completed.map((t) => serializeTask(t, startOfToday, requester)),
     limitPerColumn: KANBAN_LIMIT_PER_COLUMN,
   };
 }
@@ -329,7 +336,7 @@ async function getTaskById(taskId, requester) {
     throw new ApiError(404, "Task not found");
   }
   assertTaskAccess(task, requester);
-  return serializeTask(task);
+  return serializeTask(task, getStartOfTodayUTC(), requester);
 }
 
 async function updateTask(taskId, updates, actor) {
@@ -515,7 +522,11 @@ async function getActivitiesForTask(taskId, query, requester) {
     maxLimit: 100,
   });
 
-  const { activities, total } = await listTaskActivities(taskId, { skip, limit });
+  const { activities, total } = await listTaskActivities(taskId, {
+    skip,
+    limit,
+    requester,
+  });
   return {
     activities,
     pagination: {

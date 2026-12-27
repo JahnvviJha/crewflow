@@ -11,15 +11,16 @@ import { EMAIL_PATTERN } from "../../../utils/validation";
 import { sanitizeInternalPath } from "../../../utils/formatters";
 import { useToast } from "../../../hooks/useToast";
 import { clearAuthError } from "../state/authSlice";
-import { loginUser } from "../state/authThunks";
+import { demoLoginUser, loginUser } from "../state/authThunks";
 
 export default function LoginPage() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const location = useLocation();
   const { clearToasts } = useToast();
-  const { status, error } = useSelector((state) => state.auth);
-  const isSubmitting = status === "loading";
+  const { status, demoLoadingRole, error } = useSelector((state) => state.auth);
+  const isAnyLoading = status === "loading";
+  const isFormSubmitting = isAnyLoading && !demoLoadingRole;
 
   const {
     register,
@@ -53,6 +54,16 @@ export default function LoginPage() {
         navigate("/change-password", { replace: true });
         return;
       }
+      const destination = sanitizeInternalPath(location.state?.from, "/");
+      navigate(destination, { replace: true });
+    }
+  };
+
+  const handleDemoLogin = async (role) => {
+    clearToasts();
+    const result = await dispatch(demoLoginUser(role));
+
+    if (demoLoginUser.fulfilled.match(result)) {
       const destination = sanitizeInternalPath(location.state?.from, "/");
       navigate(destination, { replace: true });
     }
@@ -113,14 +124,52 @@ export default function LoginPage() {
             type="submit"
             fullWidth
             size="lg"
-            isLoading={isSubmitting}
+            disabled={isAnyLoading}
+            isLoading={isFormSubmitting}
             className="mt-2"
           >
-            {isSubmitting ? "Signing in..." : "Sign in"}
+            {isFormSubmitting ? "Signing in..." : "Sign in"}
           </Button>
         </form>
 
-        <p className="mt-6 border-t border-[var(--cf-border)] pt-4 text-center text-xs text-[var(--cf-text-muted)]">
+        <div className="mt-6 border-t border-[var(--cf-border)] pt-5">
+          <p className="text-center text-[11px] font-semibold uppercase tracking-wider text-[var(--cf-text-muted)]">
+            Just exploring?
+          </p>
+          <p className="mt-1 text-center text-xs text-[var(--cf-text-secondary)]">
+            Explore CrewFlow without creating an account.
+          </p>
+          <div className="mt-3 grid grid-cols-2 gap-2.5">
+            <Button
+              type="button"
+              variant="secondary"
+              size="md"
+              disabled={isAnyLoading}
+              isLoading={demoLoadingRole === "admin"}
+              onClick={() => handleDemoLogin("admin")}
+            >
+              Admin Demo
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              size="md"
+              disabled={isAnyLoading}
+              isLoading={demoLoadingRole === "employee"}
+              onClick={() => handleDemoLogin("employee")}
+            >
+              Employee Demo
+            </Button>
+          </div>
+          <p className="mt-2.5 text-center text-[11px] text-[var(--cf-text-muted)]">
+            Read-only demo &middot; Fictional sample data
+          </p>
+          <p className="mt-1 text-center text-[11px] text-[var(--cf-text-muted)]">
+            Initial loading may take longer on free-tier hosting.
+          </p>
+        </div>
+
+        <p className="mt-4 border-t border-[var(--cf-border)] pt-4 text-center text-xs text-[var(--cf-text-muted)]">
           Accounts are provisioned by your workspace administrator.
         </p>
       </div>

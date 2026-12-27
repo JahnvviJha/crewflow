@@ -1,11 +1,15 @@
 const TaskComment = require("../models/taskComment.model");
 const ApiError = require("../utils/ApiError");
 const { assertValidObjectId, parsePagination } = require("../utils/validation");
+const { shouldHideUserFromDemo } = require("../utils/demoVisibility");
 const { getAuthorizedTaskDocument } = require("./task.service");
 const { recordActivity } = require("./activity.service");
 
-function sanitizeAuthor(author) {
+function sanitizeAuthor(author, requester = null) {
   if (!author || typeof author !== "object" || !author._id) {
+    return null;
+  }
+  if (shouldHideUserFromDemo(author, requester)) {
     return null;
   }
   return {
@@ -18,11 +22,11 @@ function sanitizeAuthor(author) {
   };
 }
 
-function serializeComment(comment) {
+function serializeComment(comment, requester = null) {
   return {
     _id: comment._id,
     task: comment.task,
-    author: sanitizeAuthor(comment.author),
+    author: sanitizeAuthor(comment.author, requester),
     body: comment.body,
     createdAt: comment.createdAt,
     updatedAt: comment.updatedAt,
@@ -38,7 +42,7 @@ async function listCommentsForTask(taskId, query, requester) {
 
   const [comments, total] = await Promise.all([
     TaskComment.find({ task: taskId })
-      .populate("author", "name jobTitle avatar role status")
+      .populate("author", "name jobTitle avatar role status isDemo")
       .sort({ createdAt: 1, _id: 1 })
       .skip(skip)
       .limit(limit)
@@ -47,7 +51,7 @@ async function listCommentsForTask(taskId, query, requester) {
   ]);
 
   return {
-    comments: comments.map(serializeComment),
+    comments: comments.map((comment) => serializeComment(comment, requester)),
     pagination: {
       total,
       page,

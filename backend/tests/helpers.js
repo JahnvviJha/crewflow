@@ -61,6 +61,13 @@ function buildTestConfig(overrides = {}) {
     cookieSecure: false,
     cookieSameSite: "lax",
     cookieDomain: null,
+    demoMode: {
+      enabled: false,
+      adminEmail: "",
+      employeeEmail: "",
+      sessionTtl: "30m",
+      sessionMaxAgeMs: 30 * 60 * 1000,
+    },
     imagekit: { privateKey: "" },
     rateLimit: { limit: 500 },
     authRateLimit: { limit: 500 },

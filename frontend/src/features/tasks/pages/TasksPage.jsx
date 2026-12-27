@@ -44,6 +44,7 @@ import TaskDetailsModal from "../components/TaskDetailsModal";
 export default function TasksPage() {
   const user = useSelector((state) => state.auth.user);
   const isAdmin = user?.role === ROLES.ADMIN;
+  const isDemo = Boolean(user?.isDemo);
   const { showToast } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -74,8 +75,12 @@ export default function TasksPage() {
 
   const debouncedSearch = useDebounce(search, 350);
 
+  const notifyDemoBlocked = (message = "Read-only demo mode — task updates are disabled.") => {
+    showToast("info", message);
+  };
+
   useEffect(() => {
-    if (isAdmin && searchParams.get("new") === "1") {
+    if (isAdmin && !isDemo && searchParams.get("new") === "1") {
       setEditingTask(null);
       setFormOpen(true);
       const next = new URLSearchParams(searchParams);
@@ -89,7 +94,7 @@ export default function TasksPage() {
       next.delete("task");
       setSearchParams(next, { replace: true });
     }
-  }, [isAdmin, searchParams, setSearchParams]);
+  }, [isAdmin, isDemo, searchParams, setSearchParams]);
 
   const analyticsQuery = useTaskAnalytics();
   const activeEmployeesQuery = useActiveEmployees(isAdmin);
@@ -136,6 +141,10 @@ export default function TasksPage() {
   };
 
   const handleStatusChange = async (task, nextStatus) => {
+    if (isDemo) {
+      notifyDemoBlocked();
+      return;
+    }
     if (task.status === nextStatus || pendingTaskIds.has(task._id)) return;
     setPendingTaskIds((prev) => {
       const next = new Set(prev);
@@ -160,6 +169,11 @@ export default function TasksPage() {
 
   const handleDeleteConfirm = async () => {
     if (!deletingTask) return;
+    if (isDemo) {
+      setDeletingTask(null);
+      notifyDemoBlocked("Read-only demo mode — deleting tasks is disabled.");
+      return;
+    }
     try {
       await deleteMutation.mutateAsync(deletingTask._id);
       if (viewingTaskId === deletingTask._id) {
@@ -229,7 +243,13 @@ export default function TasksPage() {
           {isAdmin && (
             <Button
               size="sm"
+              disabled={isDemo}
+              title={isDemo ? "Disabled in read-only demo mode" : undefined}
               onClick={() => {
+                if (isDemo) {
+                  notifyDemoBlocked("Read-only demo mode — creating tasks is disabled.");
+                  return;
+                }
                 setEditingTask(null);
                 setFormOpen(true);
               }}
@@ -596,7 +616,8 @@ export default function TasksPage() {
                                   <Button
                                     variant="ghost"
                                     size="sm"
-                                    title="Edit task"
+                                    disabled={isDemo}
+                                    title={isDemo ? "Disabled in read-only demo mode" : "Edit task"}
                                     aria-label={`Edit ${task.title}`}
                                     onClick={() => {
                                       setEditingTask(task);
@@ -608,7 +629,8 @@ export default function TasksPage() {
                                   <Button
                                     variant="ghost"
                                     size="sm"
-                                    title="Reassign task"
+                                    disabled={isDemo}
+                                    title={isDemo ? "Disabled in read-only demo mode" : "Reassign task"}
                                     aria-label={`Reassign ${task.title}`}
                                     onClick={() => setAssigningTask(task)}
                                   >
@@ -617,7 +639,8 @@ export default function TasksPage() {
                                   <Button
                                     variant="ghost"
                                     size="sm"
-                                    title="Delete task"
+                                    disabled={isDemo}
+                                    title={isDemo ? "Disabled in read-only demo mode" : "Delete task"}
                                     aria-label={`Delete ${task.title}`}
                                     className="text-[var(--cf-danger)] hover:bg-[var(--cf-danger-soft)] hover:text-[var(--cf-danger)]"
                                     onClick={() => setDeletingTask(task)}
@@ -652,6 +675,7 @@ export default function TasksPage() {
             board={kanbanQuery.data}
             isPending={kanbanQuery.isPending}
             isAdmin={isAdmin}
+            isDemo={isDemo}
             pendingTaskIds={pendingTaskIds}
             onView={(task) => setViewingTaskId(task._id)}
             onStatusChange={handleStatusChange}
@@ -680,6 +704,7 @@ export default function TasksPage() {
       <TaskDetailsModal
         taskId={viewingTaskId}
         isAdmin={isAdmin}
+        isDemo={isDemo}
         isUpdatingStatus={pendingTaskIds.has(viewingTaskId)}
         onClose={() => setViewingTaskId(null)}
         onStatusChange={handleStatusChange}

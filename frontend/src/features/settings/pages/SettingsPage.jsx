@@ -21,6 +21,7 @@ export default function SettingsPage() {
   const { showToast, clearToasts } = useToast();
 
   const user = useSelector((state) => state.auth.user);
+  const isDemo = Boolean(user?.isDemo);
   const mode = useSelector((state) => state.theme.mode);
 
   const [submitError, setSubmitError] = useState("");
@@ -134,8 +135,9 @@ export default function SettingsPage() {
           Change password
         </h3>
         <p className="mt-0.5 text-xs text-[var(--cf-text-muted)]">
-          Updating your password invalidates older access and refresh tokens and
-          issues a fresh session.
+          {isDemo
+            ? "Password changes are disabled in read-only demo mode."
+            : "Updating your password invalidates older access and refresh tokens and issues a fresh session."}
         </p>
 
         {submitError && (
@@ -157,6 +159,7 @@ export default function SettingsPage() {
             label="Current password"
             autoComplete="current-password"
             placeholder="Enter current password"
+            disabled={isDemo}
             required
             error={errors.currentPassword?.message}
             {...register("currentPassword", {
@@ -168,6 +171,7 @@ export default function SettingsPage() {
             label="New password"
             autoComplete="new-password"
             placeholder="Enter new password"
+            disabled={isDemo}
             required
             error={errors.newPassword?.message}
             {...register("newPassword", {
@@ -182,6 +186,7 @@ export default function SettingsPage() {
             label="Confirm new password"
             autoComplete="new-password"
             placeholder="Re-enter new password"
+            disabled={isDemo}
             required
             error={errors.confirmPassword?.message}
             {...register("confirmPassword", {
@@ -192,7 +197,12 @@ export default function SettingsPage() {
           />
 
           <div className="flex justify-end">
-            <Button type="submit" isLoading={isSubmitting}>
+            <Button
+              type="submit"
+              isLoading={isSubmitting}
+              disabled={isDemo}
+              title={isDemo ? "Disabled in read-only demo mode" : undefined}
+            >
               Update password
             </Button>
           </div>

@@ -4,6 +4,7 @@ const commentController = require("../controllers/comment.controller");
 const {
   createAuthMiddleware,
   requirePasswordChanged,
+  requireWritableSession,
 } = require("../middlewares/auth.middleware");
 const { requireRole } = require("../middlewares/role.middleware");
 
@@ -11,7 +12,7 @@ function createTaskRouter(config) {
   const router = express.Router();
   const authenticate = createAuthMiddleware(config);
 
-  router.use(authenticate, requirePasswordChanged);
+  router.use(authenticate, requirePasswordChanged, requireWritableSession);
 
   // Register static routes before /:id so they are never parsed as ObjectIds.
   router.get("/kanban", taskController.getKanban);

@@ -16,6 +16,9 @@ info:
     ### First-Login Password Policy
     Newly onboarded employees start with `mustChangePassword: true`. Until changed via `PATCH /api/auth/change-password`, ordinary protected routes return `403`.
 
+    ### Public Read-Only Demo Mode
+    When `DEMO_MODE_ENABLED=true`, `POST /api/auth/demo-login` issues a short-lived access-only JWT cookie (`typ: "demo_access"`, `demo: true`, default `30m`) with **no `refreshToken` cookie** for dedicated `isDemo: true` accounts. Every non-safe HTTP method (`POST`, `PUT`, `PATCH`, `DELETE`) on protected API routes is rejected server-side with `403`. Setting `DEMO_MODE_ENABLED=false` immediately blocks both new demo logins (`503`) and already-issued demo cookies (`403`).
+
     ### Notable v1 Design Notes
     - Task department info is derived from the assigned employee's **current** department membership (not historical).
     - `TaskActivity` is task-scoped activity history deleted alongside its parent task (not an immutable compliance audit log).
@@ -175,6 +178,9 @@ components:
           enum: [active, inactive]
         mustChangePassword:
           type: boolean
+        isDemo:
+          type: boolean
+          description: True only for dedicated public read-only demo accounts.
         joiningDate:
           type: string
           format: date-time
@@ -501,6 +507,50 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '429':
           $ref: '#/components/responses/RateLimited'
+
+  /api/auth/demo-login:
+    post:
+      tags: [Auth]
+      summary: Start a read-only public demo session
+      description: |
+        Requires `DEMO_MODE_ENABLED=true` and configured `DEMO_ADMIN_EMAIL` / `DEMO_EMPLOYEE_EMAIL`
+        pointing to active accounts with `isDemo: true`, matching role, and `mustChangePassword: false`.
+        Issues a short-lived access-only HTTP-only cookie (`typ: "demo_access"`, `demo: true`) and clears
+        any existing `refreshToken` cookie. No database write occurs on demo login, so concurrent visitors
+        never invalidate each other's sessions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              additionalProperties: false
+              properties:
+                role:
+                  type: string
+                  enum: [admin, employee]
+      responses:
+        '200':
+          description: Read-only demo session started.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    $ref: '#/components/schemas/Employee'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /api/auth/refresh:
     post:

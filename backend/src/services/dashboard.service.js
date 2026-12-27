@@ -2,6 +2,10 @@ const Employee = require("../models/employee.model");
 const Department = require("../models/department.model");
 const Task = require("../models/task.model");
 const {
+  buildEmployeeVisibilityFilter,
+  shouldHideUserFromDemo,
+} = require("../utils/demoVisibility");
+const {
   TASK_POPULATE,
   getStartOfTodayUTC,
   serializeTask,
@@ -45,11 +49,13 @@ async function getDashboardStats(requester) {
     return {
       role: "employee",
       tasks,
-      recentTasks: recentTasks.map((t) => serializeTask(t, startOfToday)),
-      upcomingTasks: upcomingTasks.map((t) => serializeTask(t, startOfToday)),
-      overdueTasks: overdueTasks.map((t) => serializeTask(t, startOfToday)),
+      recentTasks: recentTasks.map((t) => serializeTask(t, startOfToday, requester)),
+      upcomingTasks: upcomingTasks.map((t) => serializeTask(t, startOfToday, requester)),
+      overdueTasks: overdueTasks.map((t) => serializeTask(t, startOfToday, requester)),
     };
   }
+
+  const employeeVisibilityFilter = buildEmployeeVisibilityFilter(requester);
 
   const [
     [tasks, recentTasks, upcomingTasks, overdueTasks],
@@ -58,8 +64,8 @@ async function getDashboardStats(requester) {
     totalDepartments,
   ] = await Promise.all([
     taskQueries,
-    Employee.countDocuments(),
-    Employee.countDocuments({ status: "active" }),
+    Employee.countDocuments(employeeVisibilityFilter),
+    Employee.countDocuments({ ...employeeVisibilityFilter, status: "active" }),
     Department.countDocuments(),
   ]);
 
@@ -74,9 +80,9 @@ async function getDashboardStats(requester) {
       total: totalDepartments,
     },
     tasks,
-    recentTasks: recentTasks.map((t) => serializeTask(t, startOfToday)),
-    upcomingTasks: upcomingTasks.map((t) => serializeTask(t, startOfToday)),
-    overdueTasks: overdueTasks.map((t) => serializeTask(t, startOfToday)),
+    recentTasks: recentTasks.map((t) => serializeTask(t, startOfToday, requester)),
+    upcomingTasks: upcomingTasks.map((t) => serializeTask(t, startOfToday, requester)),
+    overdueTasks: overdueTasks.map((t) => serializeTask(t, startOfToday, requester)),
   };
 }
 

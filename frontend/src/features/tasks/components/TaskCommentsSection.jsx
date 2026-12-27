@@ -13,6 +13,7 @@ import { useTaskComments, useTaskMutations } from "../hooks/useTasks";
 export default function TaskCommentsSection({ taskId, onAccessRevoked }) {
   const user = useSelector((state) => state.auth.user);
   const isAdmin = user?.role === ROLES.ADMIN;
+  const isDemo = Boolean(user?.isDemo);
   const { showToast } = useToast();
 
   const [page, setPage] = useState(1);
@@ -38,6 +39,10 @@ export default function TaskCommentsSection({ taskId, onAccessRevoked }) {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    if (isDemo) {
+      showToast("info", "Read-only demo mode — posting comments is disabled.");
+      return;
+    }
     setCommentError("");
     const trimmed = body.trim();
     if (!trimmed) {
@@ -64,6 +69,10 @@ export default function TaskCommentsSection({ taskId, onAccessRevoked }) {
   };
 
   const handleDelete = async (commentId) => {
+    if (isDemo) {
+      showToast("info", "Read-only demo mode — deleting comments is disabled.");
+      return;
+    }
     try {
       await deleteCommentMutation.mutateAsync({ commentId, taskId });
       showToast("success", "Comment deleted");
@@ -87,13 +96,18 @@ export default function TaskCommentsSection({ taskId, onAccessRevoked }) {
           id="task-comment-input"
           rows={2}
           maxLength={1000}
+          disabled={isDemo}
           value={body}
           onChange={(e) => {
             setBody(e.target.value);
             if (commentError) setCommentError("");
           }}
-          placeholder="Add a comment for this task..."
-          className="w-full resize-y rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3 py-2 text-sm text-[var(--cf-text)] placeholder:text-[var(--cf-text-muted)] outline-none focus:border-[var(--cf-primary)]"
+          placeholder={
+            isDemo
+              ? "Posting comments is disabled in read-only demo mode."
+              : "Add a comment for this task..."
+          }
+          className="w-full resize-y rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] px-3 py-2 text-sm text-[var(--cf-text)] placeholder:text-[var(--cf-text-muted)] outline-none focus:border-[var(--cf-primary)] disabled:cursor-not-allowed disabled:opacity-60"
         />
         {commentError && (
           <p role="alert" className="text-xs text-[var(--cf-danger)]">
@@ -102,11 +116,13 @@ export default function TaskCommentsSection({ taskId, onAccessRevoked }) {
         )}
         <div className="flex items-center justify-between">
           <span className="text-xs text-[var(--cf-text-muted)]">
-            {body.length}/1000
+            {isDemo ? "Read-only demo mode" : `${body.length}/1000`}
           </span>
           <Button
             type="submit"
             size="sm"
+            disabled={isDemo}
+            title={isDemo ? "Disabled in read-only demo mode" : undefined}
             isLoading={createCommentMutation.isPending}
           >
             <Send className="h-3.5 w-3.5" />
@@ -158,11 +174,11 @@ export default function TaskCommentsSection({ taskId, onAccessRevoked }) {
                   {canDelete && (
                     <button
                       type="button"
-                      title="Delete comment"
+                      title={isDemo ? "Disabled in read-only demo mode" : "Delete comment"}
                       aria-label="Delete comment"
-                      disabled={deleteCommentMutation.isPending}
+                      disabled={isDemo || deleteCommentMutation.isPending}
                       onClick={() => handleDelete(comment._id)}
-                      className="rounded p-1 text-[var(--cf-text-muted)] hover:bg-[var(--cf-danger-soft)] hover:text-[var(--cf-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cf-primary)] disabled:opacity-40 cursor-pointer"
+                      className="rounded p-1 text-[var(--cf-text-muted)] hover:bg-[var(--cf-danger-soft)] hover:text-[var(--cf-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--cf-primary)] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>

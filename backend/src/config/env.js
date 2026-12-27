@@ -189,6 +189,24 @@ function loadEnv(rawEnv = process.env, { loadDotenv = true } = {}) {
     privateKey: (rawEnv.IMAGEKIT_PRIVATE_KEY || "").trim(),
   };
 
+  const demoEnabled = parseBoolean(
+    rawEnv.DEMO_MODE_ENABLED,
+    false,
+    "DEMO_MODE_ENABLED"
+  );
+  const demoSessionTtl = (rawEnv.DEMO_SESSION_TTL || "30m").trim();
+  const demoSessionMaxAgeMs = parseDurationToMs(
+    demoSessionTtl,
+    "DEMO_SESSION_TTL"
+  );
+  const demoMode = {
+    enabled: demoEnabled,
+    adminEmail: (rawEnv.DEMO_ADMIN_EMAIL || "").trim().toLowerCase(),
+    employeeEmail: (rawEnv.DEMO_EMPLOYEE_EMAIL || "").trim().toLowerCase(),
+    sessionTtl: demoSessionTtl,
+    sessionMaxAgeMs: demoSessionMaxAgeMs,
+  };
+
   return {
     nodeEnv,
     isProduction: nodeEnv === "production",
@@ -206,6 +224,7 @@ function loadEnv(rawEnv = process.env, { loadDotenv = true } = {}) {
     cookieSameSite,
     cookieDomain,
     imagekit,
+    demoMode,
   };
 }
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
+import { useSelector } from "react-redux";
 import {
   Building2,
   Eye,
@@ -159,7 +160,7 @@ function DepartmentFormModal({ open, department, onClose }) {
   );
 }
 
-function DepartmentDetailsModal({ departmentId, onClose, onEdit }) {
+function DepartmentDetailsModal({ departmentId, isDemo = false, onClose, onEdit }) {
   const { data, isPending, isError, error, refetch } =
     useDepartmentDetails(departmentId);
 
@@ -269,6 +270,8 @@ function DepartmentDetailsModal({ departmentId, onClose, onEdit }) {
               Close
             </Button>
             <Button
+              disabled={isDemo}
+              title={isDemo ? "Disabled in read-only demo mode" : undefined}
               onClick={() => {
                 onClose();
                 onEdit(data);
@@ -285,6 +288,8 @@ function DepartmentDetailsModal({ departmentId, onClose, onEdit }) {
 }
 
 export default function DepartmentsPage() {
+  const user = useSelector((state) => state.auth.user);
+  const isDemo = Boolean(user?.isDemo);
   const { showToast } = useToast();
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebounce(search, 300);
@@ -322,6 +327,8 @@ export default function DepartmentsPage() {
           </p>
         </div>
         <Button
+          disabled={isDemo}
+          title={isDemo ? "Disabled in read-only demo mode" : undefined}
           onClick={() => {
             setEditingDept(null);
             setFormOpen(true);
@@ -451,6 +458,8 @@ export default function DepartmentsPage() {
                   <Button
                     variant="ghost"
                     size="sm"
+                    disabled={isDemo}
+                    title={isDemo ? "Disabled in read-only demo mode" : undefined}
                     onClick={() => {
                       setEditingDept(dept);
                       setFormOpen(true);
@@ -462,6 +471,8 @@ export default function DepartmentsPage() {
                   <Button
                     variant="ghost"
                     size="sm"
+                    disabled={isDemo}
+                    title={isDemo ? "Disabled in read-only demo mode" : `Delete ${dept.name}`}
                     className="ml-auto text-[var(--cf-danger)] hover:bg-[var(--cf-danger-soft)] hover:text-[var(--cf-danger)]"
                     aria-label={`Delete ${dept.name}`}
                     onClick={() => setDeletingDept(dept)}
@@ -483,6 +494,7 @@ export default function DepartmentsPage() {
 
       <DepartmentDetailsModal
         departmentId={viewingDeptId}
+        isDemo={isDemo}
         onClose={() => setViewingDeptId(null)}
         onEdit={(dept) => {
           setEditingDept(dept);

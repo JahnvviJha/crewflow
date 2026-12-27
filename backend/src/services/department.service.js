@@ -4,6 +4,10 @@ const Employee = require("../models/employee.model");
 const ApiError = require("../utils/ApiError");
 const { escapeRegex } = require("../utils/regex");
 const { assertValidObjectId } = require("../utils/validation");
+const {
+  buildEmployeeVisibilityFilter,
+  shouldHideUserFromDemo,
+} = require("../utils/demoVisibility");
 
 function getDepartmentIdString(employee) {
   if (!employee?.department) return null;
@@ -13,8 +17,11 @@ function getDepartmentIdString(employee) {
   return employee.department.toString();
 }
 
-function sanitizeManager(manager, { includeEmail = true } = {}) {
+function sanitizeManager(manager, { includeEmail = true, requester = null } = {}) {
   if (!manager || typeof manager !== "object" || !manager._id) {
+    return null;
+  }
+  if (shouldHideUserFromDemo(manager, requester)) {
     return null;
   }
   return {
@@ -44,6 +51,8 @@ async function listDepartments(query = {}, requester) {
     matchStage.name = { $regex: escapeRegex(search), $options: "i" };
   }
 
+  const visibilityFilter = buildEmployeeVisibilityFilter(requester);
+
   const pipeline = [
     { $match: matchStage },
     {
@@ -51,7 +60,12 @@ async function listDepartments(query = {}, requester) {
         from: "employees",
         let: { deptId: "$_id" },
         pipeline: [
-          { $match: { $expr: { $eq: ["$department", "$$deptId"] } } },
+          {
+            $match: {
+              $expr: { $eq: ["$department", "$$deptId"] },
+              ...visibilityFilter,
+            },
+          },
           {
             $group: {
               _id: null,
@@ -70,7 +84,12 @@ async function listDepartments(query = {}, requester) {
         from: "employees",
         let: { mgrId: "$manager" },
         pipeline: [
-          { $match: { $expr: { $eq: ["$_id", "$$mgrId"] } } },
+          {
+            $match: {
+              $expr: { $eq: ["$_id", "$$mgrId"] },
+              ...visibilityFilter,
+            },
+          },
           {
             $project: {
               _id: 1,
@@ -79,6 +98,8 @@ async function listDepartments(query = {}, requester) {
               jobTitle: 1,
               avatar: 1,
               status: 1,
+              role: 1,
+              isDemo: 1,
             },
           },
         ],
@@ -107,7 +128,7 @@ async function listDepartments(query = {}, requester) {
   const rows = await Department.aggregate(pipeline);
   return rows.map((row) => ({
     ...row,
-    manager: sanitizeManager(row.manager, { includeEmail: isAdmin }),
+    manager: sanitizeManager(row.manager, { includeEmail: isAdmin, requester }),
   }));
 }
 
@@ -147,14 +168,20 @@ async function getDepartmentById(departmentId, requester) {
   }
 
   const department = await Department.findById(departmentId)
-    .populate("manager", isAdmin ? "name email jobTitle avatar status" : "name jobTitle avatar status")
+    .populate(
+      "manager",
+      isAdmin
+        ? "name email jobTitle avatar status role isDemo"
+        : "name jobTitle avatar status role isDemo"
+    )
     .lean();
 
   if (!department) {
     throw new ApiError(404, "Department not found");
   }
 
-  const memberFilter = { department: department._id };
+  const visibilityFilter = buildEmployeeVisibilityFilter(requester);
+  const memberFilter = { department: department._id, ...visibilityFilter };
   if (!isAdmin) {
     memberFilter.status = "active";
   }
@@ -170,7 +197,7 @@ async function getDepartmentById(departmentId, requester) {
 
   const totalMembers = isAdmin
     ? members.length
-    : await Employee.countDocuments({ department: department._id });
+    : await Employee.countDocuments({ department: department._id, ...visibilityFilter });
 
   const activeMemberCount = isAdmin
     ? members.filter((m) => m.status === "active").length
@@ -180,7 +207,10 @@ async function getDepartmentById(departmentId, requester) {
     _id: department._id,
     name: department.name,
     description: department.description,
-    manager: sanitizeManager(department.manager, { includeEmail: isAdmin }),
+    manager: sanitizeManager(department.manager, {
+      includeEmail: isAdmin,
+      requester,
+    }),
     memberCount: totalMembers,
     activeMemberCount,
     members: members.map((member) => ({

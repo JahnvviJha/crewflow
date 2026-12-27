@@ -271,7 +271,7 @@ function EmployeeFormModal({ open, employee, departments, onClose }) {
   );
 }
 
-function EmployeeDetailsModal({ employee, onClose, onEdit }) {
+function EmployeeDetailsModal({ employee, isDemo = false, onClose, onEdit }) {
   return (
     <Modal
       open={Boolean(employee)}
@@ -348,6 +348,8 @@ function EmployeeDetailsModal({ employee, onClose, onEdit }) {
               Close
             </Button>
             <Button
+              disabled={isDemo}
+              title={isDemo ? "Disabled in read-only demo mode" : undefined}
               onClick={() => {
                 onClose();
                 onEdit(employee);
@@ -364,6 +366,8 @@ function EmployeeDetailsModal({ employee, onClose, onEdit }) {
 }
 
 export default function EmployeesPage() {
+  const user = useSelector((state) => state.auth.user);
+  const isDemo = Boolean(user?.isDemo);
   const [searchParams, setSearchParams] = useSearchParams();
   const { showToast } = useToast();
 
@@ -375,18 +379,18 @@ export default function EmployeesPage() {
 
   const debouncedSearch = useDebounce(search, 350);
 
-  const [formOpen, setFormOpen] = useState(searchParams.get("new") === "1");
+  const [formOpen, setFormOpen] = useState(!isDemo && searchParams.get("new") === "1");
   const [editingEmp, setEditingEmp] = useState(null);
   const [viewingEmp, setViewingEmp] = useState(null);
   const [statusTarget, setStatusTarget] = useState(null);
 
   useEffect(() => {
     if (searchParams.get("new") === "1") {
-      setFormOpen(true);
+      if (!isDemo) setFormOpen(true);
       searchParams.delete("new");
       setSearchParams(searchParams, { replace: true });
     }
-  }, [searchParams, setSearchParams]);
+  }, [isDemo, searchParams, setSearchParams]);
 
   const departmentsQuery = useDepartments("");
   const departments = departmentsQuery.data || [];
@@ -445,6 +449,8 @@ export default function EmployeesPage() {
           </p>
         </div>
         <Button
+          disabled={isDemo}
+          title={isDemo ? "Disabled in read-only demo mode" : undefined}
           onClick={() => {
             setEditingEmp(null);
             setFormOpen(true);
@@ -633,6 +639,8 @@ export default function EmployeesPage() {
                           <Button
                             variant="ghost"
                             size="sm"
+                            disabled={isDemo}
+                            title={isDemo ? "Disabled in read-only demo mode" : `Edit ${emp.name}`}
                             aria-label={`Edit ${emp.name}`}
                             onClick={() => {
                               setEditingEmp(emp);
@@ -644,6 +652,14 @@ export default function EmployeesPage() {
                           <Button
                             variant="ghost"
                             size="sm"
+                            disabled={isDemo}
+                            title={
+                              isDemo
+                                ? "Disabled in read-only demo mode"
+                                : emp.status === "active"
+                                  ? `Deactivate ${emp.name}`
+                                  : `Reactivate ${emp.name}`
+                            }
                             aria-label={
                               emp.status === "active"
                                 ? `Deactivate ${emp.name}`
@@ -683,6 +699,7 @@ export default function EmployeesPage() {
 
       <EmployeeDetailsModal
         employee={viewingEmp}
+        isDemo={isDemo}
         onClose={() => setViewingEmp(null)}
         onEdit={(emp) => {
           setEditingEmp(emp);

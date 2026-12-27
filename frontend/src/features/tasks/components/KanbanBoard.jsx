@@ -23,29 +23,41 @@ function KanbanCard({
   task,
   statusIndex,
   isAdmin,
+  isDemo,
   isPending,
   onView,
   onStatusChange,
 }) {
   const prevStatus = TASK_STATUSES[statusIndex - 1];
   const nextStatus = TASK_STATUSES[statusIndex + 1];
+  const canDrag = !isPending && !isDemo;
 
   return (
     <article
-      draggable={!isPending}
+      draggable={canDrag}
       onDragStart={(event) => {
+        if (!canDrag) {
+          event.preventDefault();
+          return;
+        }
         event.dataTransfer.setData("text/plain", task._id);
         event.dataTransfer.effectAllowed = "move";
       }}
       className={`rounded-lg border border-[var(--cf-border)] bg-[var(--cf-surface)] p-3.5 shadow-[var(--cf-shadow-sm)] transition-colors hover:border-[var(--cf-border-strong)] ${
-        isPending ? "opacity-70" : "cursor-grab active:cursor-grabbing"
+        isPending
+          ? "opacity-70"
+          : isDemo
+            ? ""
+            : "cursor-grab active:cursor-grabbing"
       }`}
     >
       <div className="flex items-start gap-1.5">
-        <GripVertical
-          className="mt-0.5 h-4 w-4 shrink-0 text-[var(--cf-text-muted)] opacity-60"
-          aria-hidden="true"
-        />
+        {!isDemo && (
+          <GripVertical
+            className="mt-0.5 h-4 w-4 shrink-0 text-[var(--cf-text-muted)] opacity-60"
+            aria-hidden="true"
+          />
+        )}
         <button
           type="button"
           onClick={() => onView(task)}
@@ -100,10 +112,13 @@ function KanbanCard({
             <button
               type="button"
               disabled={isPending}
-              title={`Move to ${prevStatus.label}`}
+              aria-disabled={isDemo || undefined}
+              title={isDemo ? "Disabled in read-only demo mode" : `Move to ${prevStatus.label}`}
               aria-label={`Move "${task.title}" to ${prevStatus.label}`}
               onClick={() => onStatusChange(task, prevStatus.value)}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--cf-border)] text-[var(--cf-text-secondary)] hover:bg-[var(--cf-surface-muted)] disabled:opacity-40 cursor-pointer"
+              className={`inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--cf-border)] text-[var(--cf-text-secondary)] hover:bg-[var(--cf-surface-muted)] disabled:opacity-40 cursor-pointer ${
+                isDemo ? "opacity-50" : ""
+              }`}
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
@@ -112,10 +127,13 @@ function KanbanCard({
             <button
               type="button"
               disabled={isPending}
-              title={`Move to ${nextStatus.label}`}
+              aria-disabled={isDemo || undefined}
+              title={isDemo ? "Disabled in read-only demo mode" : `Move to ${nextStatus.label}`}
               aria-label={`Move "${task.title}" to ${nextStatus.label}`}
               onClick={() => onStatusChange(task, nextStatus.value)}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--cf-border)] text-[var(--cf-text-secondary)] hover:bg-[var(--cf-surface-muted)] disabled:opacity-40 cursor-pointer"
+              className={`inline-flex h-7 w-7 items-center justify-center rounded-md border border-[var(--cf-border)] text-[var(--cf-text-secondary)] hover:bg-[var(--cf-surface-muted)] disabled:opacity-40 cursor-pointer ${
+                isDemo ? "opacity-50" : ""
+              }`}
             >
               <ChevronRight className="h-3.5 w-3.5" />
             </button>
@@ -130,6 +148,7 @@ export default function KanbanBoard({
   board,
   isPending,
   isAdmin,
+  isDemo = false,
   pendingTaskIds,
   onView,
   onStatusChange,
@@ -149,6 +168,7 @@ export default function KanbanBoard({
   const handleDrop = (event, targetStatus) => {
     event.preventDefault();
     setDragOverCol(null);
+    if (isDemo) return;
     const taskId = event.dataTransfer.getData("text/plain");
     const task = allTasks.find((item) => item._id === taskId);
     if (task && task.status !== targetStatus && !pendingTaskIds?.has(task._id)) {
@@ -179,6 +199,7 @@ export default function KanbanBoard({
               key={col.value}
               aria-label={`${col.label} column`}
               onDragOver={(event) => {
+                if (isDemo) return;
                 event.preventDefault();
                 event.dataTransfer.dropEffect = "move";
                 setDragOverCol(col.value);
@@ -217,6 +238,7 @@ export default function KanbanBoard({
                     task={task}
                     statusIndex={colIndex}
                     isAdmin={isAdmin}
+                    isDemo={isDemo}
                     isPending={Boolean(pendingTaskIds?.has(task._id))}
                     onView={onView}
                     onStatusChange={onStatusChange}

@@ -3,6 +3,7 @@ const Employee = require("../models/employee.model");
 const ApiError = require("../utils/ApiError");
 const {
   generateAccessToken,
+  generateDemoAccessToken,
   generateRefreshToken,
   verifyRefreshToken,
   hashToken,
@@ -16,6 +17,7 @@ function sanitizeEmployee(employee) {
   delete plain.avatarFileId;
   delete plain.tokenVersion;
   delete plain.__v;
+  plain.isDemo = Boolean(plain.isDemo);
   return plain;
 }
 
@@ -41,6 +43,13 @@ async function login({ email, password }, config) {
     );
   }
 
+  if (employee.isDemo) {
+    throw new ApiError(
+      403,
+      "Demo accounts must sign in using the read-only demo buttons"
+    );
+  }
+
   const accessToken = generateAccessToken(employee, config);
   const refreshToken = generateRefreshToken(employee, config);
 
@@ -51,6 +60,50 @@ async function login({ email, password }, config) {
     employee: sanitizeEmployee(employee),
     accessToken,
     refreshToken,
+  };
+}
+
+/**
+ * Issues a short-lived, read-only, access-only demo JWT without writing to
+ * MongoDB so concurrent demo visitors never invalidate each other's sessions.
+ */
+async function demoLogin(role, config) {
+  if (!config.demoMode?.enabled) {
+    throw new ApiError(503, "Demo mode is currently disabled");
+  }
+
+  const configuredEmail =
+    role === "admin"
+      ? config.demoMode.adminEmail
+      : config.demoMode.employeeEmail;
+
+  if (!configuredEmail) {
+    throw new ApiError(503, `Demo ${role} account is not configured`);
+  }
+
+  const employee = await Employee.findOne({
+    email: configuredEmail,
+    isDemo: true,
+    status: "active",
+  }).populate("department", "name description manager");
+
+  if (!employee) {
+    throw new ApiError(503, `Demo ${role} account is unavailable`);
+  }
+
+  if (employee.role !== role) {
+    throw new ApiError(503, `Demo ${role} account configuration mismatch`);
+  }
+
+  if (employee.mustChangePassword) {
+    throw new ApiError(503, `Demo ${role} account requires setup`);
+  }
+
+  const accessToken = generateDemoAccessToken(employee, config);
+
+  return {
+    employee: sanitizeEmployee(employee),
+    accessToken,
   };
 }
 
@@ -80,6 +133,7 @@ async function refreshSession(rawRefreshToken, config) {
     {
       _id: decoded.sub,
       status: "active",
+      isDemo: { $ne: true },
       refreshTokenHash: incomingHash,
     },
     { $set: { refreshTokenHash: nextHash } },
@@ -88,11 +142,14 @@ async function refreshSession(rawRefreshToken, config) {
 
   if (!rotatedEmployee) {
     const existing = await Employee.findById(decoded.sub).select(
-      "status refreshTokenHash"
+      "status isDemo refreshTokenHash"
     );
 
     if (!existing) {
       throw new ApiError(401, "Account not found");
+    }
+    if (existing.isDemo) {
+      throw new ApiError(403, "Demo sessions do not support refresh tokens");
     }
     if (existing.status !== "active") {
       throw new ApiError(
@@ -219,6 +276,7 @@ async function changePassword(
 module.exports = {
   sanitizeEmployee,
   login,
+  demoLogin,
   refreshSession,
   logout,
   changePassword,

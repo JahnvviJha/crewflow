@@ -63,7 +63,25 @@ function validateChangePasswordInput(body = {}) {
   return { currentPassword, newPassword };
 }
 
+const ALLOWED_DEMO_ROLES = new Set(["admin", "employee"]);
+
+function validateDemoLoginInput(body = {}) {
+  const keys = Object.keys(body || {});
+  const unexpected = keys.filter((k) => k !== "role");
+  if (unexpected.length > 0) {
+    throw new ApiError(400, `Unexpected field(s): ${unexpected.join(", ")}`);
+  }
+
+  const role = typeof body.role === "string" ? body.role.trim().toLowerCase() : "";
+  if (!ALLOWED_DEMO_ROLES.has(role)) {
+    throw new ApiError(400, "Role must be admin or employee");
+  }
+
+  return { role };
+}
+
 module.exports = {
   validateLoginInput,
+  validateDemoLoginInput,
   validateChangePasswordInput,
 };

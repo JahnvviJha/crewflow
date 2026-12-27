@@ -10,6 +10,11 @@ export async function loginRequest(credentials) {
   return response.data.data;
 }
 
+export async function demoLoginRequest(role) {
+  const response = await axiosClient.post("/auth/demo-login", { role });
+  return response.data.data;
+}
+
 export async function logoutRequest() {
   const response = await axiosClient.post("/auth/logout");
   return response.data;

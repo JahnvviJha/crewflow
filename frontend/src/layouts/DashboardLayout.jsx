@@ -3,6 +3,7 @@ import { useDispatch, useSelector } from "react-redux";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import {
   ChevronDown,
+  Eye,
   LogOut,
   Menu,
   Moon,
@@ -231,9 +232,14 @@ export default function DashboardLayout() {
                     <p className="truncate text-xs text-[var(--cf-text-muted)]">
                       {user?.email}
                     </p>
-                    <Badge tone="primary" className="mt-2 capitalize">
-                      {user?.role}
-                    </Badge>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      <Badge tone="primary" className="capitalize">
+                        {user?.role}
+                      </Badge>
+                      {user?.isDemo && (
+                        <Badge tone="warning">Demo</Badge>
+                      )}
+                    </div>
                   </div>
                   <button
                     type="button"
@@ -274,6 +280,21 @@ export default function DashboardLayout() {
             </div>
           </div>
         </header>
+
+        {user?.isDemo && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 border-b border-[var(--cf-warning)]/30 bg-[var(--cf-warning-soft)] px-4 py-1.5 text-center text-xs text-[var(--cf-warning)]"
+          >
+            <span className="inline-flex items-center gap-1.5 font-semibold">
+              <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              Read-only demo mode
+            </span>
+            <span className="text-[var(--cf-text-secondary)]">
+              Explore fictional sample data freely &mdash; creating, editing, and deleting records are disabled.
+            </span>
+          </div>
+        )}
 
         <main className="mx-auto w-full max-w-6xl flex-1 p-4 sm:p-6">
           <Suspense fallback={<LoadingSpinner label="Loading page..." />}>

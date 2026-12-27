@@ -3,6 +3,10 @@ const Department = require("../models/department.model");
 const ApiError = require("../utils/ApiError");
 const { escapeRegex } = require("../utils/regex");
 const { assertValidObjectId, parsePagination } = require("../utils/validation");
+const {
+  buildEmployeeVisibilityFilter,
+  shouldHideUserFromDemo,
+} = require("../utils/demoVisibility");
 const { sanitizeEmployee } = require("./auth.service");
 const { uploadAvatarImage, deleteAvatarImage } = require("./upload.service");
 
@@ -15,13 +19,18 @@ async function ensureDepartmentExists(departmentId) {
   return departmentId;
 }
 
-async function listEmployees(query = {}, filter = {}, search = "") {
+async function listEmployees(query = {}, filter = {}, search = "", requester = null) {
   const { page, limit, skip } = parsePagination(query, {
     defaultLimit: 20,
     maxLimit: 100,
   });
 
-  const mongoFilter = { ...filter };
+  // Hide private non-demo administrator accounts from read-only demo sessions
+  // without relying on hardcoded email exclusions.
+  const mongoFilter = {
+    ...filter,
+    ...buildEmployeeVisibilityFilter(requester),
+  };
 
   if (search) {
     const pattern = escapeRegex(search);
@@ -102,6 +111,10 @@ async function getEmployeeById(employeeId, requester) {
     throw new ApiError(404, "Employee not found");
   }
 
+  if (shouldHideUserFromDemo(employee, requester)) {
+    throw new ApiError(403, "Access denied to non-demo administrator account");
+  }
+
   return sanitizeEmployee(employee);
 }
 
@@ -143,6 +156,7 @@ async function updateEmployeeByAdmin(employeeId, updates) {
       _id: { $ne: employeeId },
       role: "admin",
       status: "active",
+      isDemo: { $ne: true },
     });
     if (otherActiveAdmins === 0) {
       throw new ApiError(
@@ -174,6 +188,7 @@ async function updateEmployeeByAdmin(employeeId, updates) {
     const remainingActiveAdmins = await Employee.countDocuments({
       role: "admin",
       status: "active",
+      isDemo: { $ne: true },
     });
     if (remainingActiveAdmins === 0) {
       await Employee.findByIdAndUpdate(employeeId, {

@@ -192,6 +192,7 @@ function TaskListCard({ title, tasks = [], emptyText, viewAllTo, showAssignee })
 export default function DashboardPage() {
   const user = useSelector((state) => state.auth.user);
   const isAdmin = user?.role === ROLES.ADMIN;
+  const isDemo = Boolean(user?.isDemo);
   const tasksBasePath = isAdmin ? "/tasks" : "/my-tasks";
 
   const { data, isPending, isError, error, refetch } = useDashboardStats();
@@ -239,20 +240,42 @@ export default function DashboardPage() {
 
         <div className="flex flex-wrap items-center gap-2">
           {isAdmin ? (
-            <>
-              <Link to="/employees?new=1">
-                <Button variant="secondary" size="sm">
+            isDemo ? (
+              <>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled
+                  title="Disabled in read-only demo mode"
+                >
                   <UserPlus className="h-4 w-4" />
                   Add employee
                 </Button>
-              </Link>
-              <Link to="/tasks?new=1">
-                <Button size="sm">
+                <Button
+                  size="sm"
+                  disabled
+                  title="Disabled in read-only demo mode"
+                >
                   <Plus className="h-4 w-4" />
                   New task
                 </Button>
-              </Link>
-            </>
+              </>
+            ) : (
+              <>
+                <Link to="/employees?new=1">
+                  <Button variant="secondary" size="sm">
+                    <UserPlus className="h-4 w-4" />
+                    Add employee
+                  </Button>
+                </Link>
+                <Link to="/tasks?new=1">
+                  <Button size="sm">
+                    <Plus className="h-4 w-4" />
+                    New task
+                  </Button>
+                </Link>
+              </>
+            )
           ) : (
             <Link to="/my-tasks">
               <Button size="sm">

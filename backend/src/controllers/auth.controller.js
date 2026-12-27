@@ -2,14 +2,19 @@ const ApiResponse = require("../utils/ApiResponse");
 const asyncHandler = require("../utils/asyncHandler");
 const {
   validateLoginInput,
+  validateDemoLoginInput,
   validateChangePasswordInput,
 } = require("../validators/auth.validator");
 const authService = require("../services/auth.service");
 const { createCookieHelpers } = require("../utils/cookies");
 
 function createAuthController(config) {
-  const { REFRESH_COOKIE_NAME, setAuthCookies, clearAuthCookies } =
-    createCookieHelpers(config);
+  const {
+    REFRESH_COOKIE_NAME,
+    setAuthCookies,
+    setDemoAccessCookie,
+    clearAuthCookies,
+  } = createCookieHelpers(config);
 
   const login = asyncHandler(async (req, res) => {
     const credentials = validateLoginInput(req.body);
@@ -23,6 +28,19 @@ function createAuthController(config) {
     res
       .status(200)
       .json(new ApiResponse(200, "Logged in successfully", employee));
+  });
+
+  const demoLogin = asyncHandler(async (req, res) => {
+    const { role } = validateDemoLoginInput(req.body);
+    const { employee, accessToken } = await authService.demoLogin(role, config);
+
+    setDemoAccessCookie(res, accessToken);
+
+    res
+      .status(200)
+      .json(
+        new ApiResponse(200, `Signed in to read-only ${role} demo`, employee)
+      );
   });
 
   const refresh = asyncHandler(async (req, res) => {
@@ -72,6 +90,7 @@ function createAuthController(config) {
 
   return {
     login,
+    demoLogin,
     refresh,
     logout,
     me,

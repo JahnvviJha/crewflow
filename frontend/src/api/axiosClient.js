@@ -4,10 +4,16 @@ const API_BASE_URL = (
   import.meta.env.VITE_API_URL || "http://localhost:4000/api"
 ).replace(/\/+$/, "");
 
-const NO_REFRESH_PATHS = ["/auth/login", "/auth/refresh", "/auth/logout"];
+const NO_REFRESH_PATHS = [
+  "/auth/login",
+  "/auth/demo-login",
+  "/auth/refresh",
+  "/auth/logout",
+];
 
 let refreshPromise = null;
 let authEpoch = 0;
+let isDemoSessionActive = false;
 let onSessionExpired = null;
 
 export const axiosClient = axios.create({
@@ -20,6 +26,10 @@ export const axiosClient = axios.create({
 
 export function configureAuthInterceptor({ onExpired } = {}) {
   onSessionExpired = onExpired || null;
+}
+
+export function setDemoSessionMode(active) {
+  isDemoSessionActive = Boolean(active);
 }
 
 export function getAuthEpoch() {
@@ -72,6 +82,14 @@ axiosClient.interceptors.response.use(
 
     // Never refresh on 403 authorization failures or excluded auth endpoints.
     if (status !== 401 || shouldSkipRefresh(originalRequest)) {
+      return Promise.reject(error);
+    }
+
+    // Demo sessions are access-only (no refresh token cookie), so expire
+    // immediately on 401 without issuing a doomed /auth/refresh request.
+    if (isDemoSessionActive) {
+      isDemoSessionActive = false;
+      onSessionExpired?.(error);
       return Promise.reject(error);
     }
 
