@@ -274,13 +274,24 @@ describe("Express foundation HTTP behavior", () => {
     assert.equal(res.body.success, false);
   });
 
-  it("enforces rate limiting with JSON 429 response", async () => {
+  it("exempts /api/health from rate limiting while enforcing JSON 429 on ordinary API routes", async () => {
     const app = buildTestApp({ rateLimit: { limit: 2, windowMs: 60_000 } });
 
-    await request(app).get("/api/health");
-    await request(app).get("/api/health");
-    const third = await request(app).get("/api/health");
+    // Health checks remain exempt even past the configured threshold.
+    for (let i = 0; i < 4; i += 1) {
+      const health = await request(app).get("/api/health");
+      assert.equal(health.status, 503); // DB disconnected in unit test, never 429
+      assert.equal(health.headers["ratelimit"], undefined);
+      assert.equal(health.headers["ratelimit-policy"], undefined);
+    }
 
+    // Ordinary API endpoints still enforce rate limiting with JSON 429.
+    const first = await request(app).get("/api/does-not-exist");
+    const second = await request(app).get("/api/does-not-exist");
+    const third = await request(app).get("/api/does-not-exist");
+
+    assert.equal(first.status, 404);
+    assert.equal(second.status, 404);
     assert.equal(third.status, 429);
     assert.equal(third.body.success, false);
     assert.equal(third.body.statusCode, 429);
@@ -338,21 +349,22 @@ describe("Express foundation HTTP behavior", () => {
     });
     assert.equal(prodApp.get("trust proxy"), 1);
 
-    // Client A exhausts its 1-request quota (spoofed leftmost IP is ignored by 1-hop trust).
+    // Client A exhausts its 1-request quota on an ordinary API route
+    // (spoofed leftmost IP is ignored by 1-hop trust).
     const firstA = await request(prodApp)
-      .get("/api/health")
+      .get("/api/does-not-exist")
       .set("X-Forwarded-For", "198.51.100.99, 203.0.113.10");
-    assert.equal(firstA.status, 503); // DB disconnected in unit test, not rate-limited
+    assert.equal(firstA.status, 404);
 
     const secondA = await request(prodApp)
-      .get("/api/health")
+      .get("/api/does-not-exist")
       .set("X-Forwarded-For", "198.51.100.1, 203.0.113.10");
     assert.equal(secondA.status, 429);
 
     // Client B still has its own independent quota.
     const firstB = await request(prodApp)
-      .get("/api/health")
+      .get("/api/does-not-exist")
       .set("X-Forwarded-For", "203.0.113.20");
-    assert.equal(firstB.status, 503);
+    assert.equal(firstB.status, 404);
   });
 });

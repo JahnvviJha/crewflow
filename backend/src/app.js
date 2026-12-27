@@ -52,8 +52,8 @@ function createApp(config) {
 
   mountSwaggerDocs(app);
 
-  app.use("/api", createApiRateLimiter(config.rateLimit));
-
+  // Health checks must stay exempt from API rate limiting so Render's periodic
+  // probes never trigger 429 failures and restart loops.
   // Always reflect actual database connectivity, including during tests.
   app.get("/api/health", (req, res) => {
     const dbStatus = getDbStatus();
@@ -75,6 +75,8 @@ function createApp(config) {
       )
     );
   });
+
+  app.use("/api", createApiRateLimiter(config.rateLimit));
 
   app.use("/api/auth", createAuthRouter(config));
   app.use("/api/departments", createDepartmentRouter(config));
