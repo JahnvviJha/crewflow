@@ -2,6 +2,13 @@
 
 **Employee & Task Management Platform** — a full-stack MERN application built with React, Express, and MongoDB for organizing employees, departments, and day-to-day task delivery with role-based access control.
 
+## Live Demo
+
+- **Web App:** https://crewflow-five.vercel.app/
+- **API Docs (Swagger UI):** https://crewflow-api.onrender.com/api/docs/
+
+> **Access & Free-Tier Notes:** CrewFlow has no public registration; the hosted workspace requires authentication. No administrator or employee passwords are published here to prevent shared-account lockouts or accidental data changes — **a guided demonstration or demo access is available on request**. Hosted on free tiers (**Vercel Hobby**, **Render Free**, **MongoDB Atlas M0**), so the first request after ~15 minutes of inactivity may take 30–60 seconds to wake (or briefly return a transient `502` while Render restarts). Avatar uploads are intentionally disabled on the public deployment (returning `503` with initials fallback).
+
 ---
 
 ## Problem It Solves
@@ -84,6 +91,13 @@ flowchart LR
   Services --> DB
   Services -. "Lazy SDK init" .-> IK
 ```
+
+### Production Deployment Architecture
+
+- **Frontend (Vercel Hobby):** Serves the static Vite bundle (`frontend/dist`) and rewrites `/api/:path*` to Render via `frontend/vercel.json` (`VITE_API_URL=/api`), keeping HTTP-only `Secure; SameSite=Lax` authentication cookies **first-party** across browsers.
+- **Backend (Render Free Web Service):** Runs `backend/` (`NODE_ENV=production`, `trust proxy: 1` for single-hop client IP rate limiting) and serves interactive Swagger UI at `/api/docs/`.
+- **Database (MongoDB Atlas M0):** Hosts the dedicated `crewflow_demo` database accessed via a restricted `readWrite` database user.
+- **Avatar Storage (ImageKit):** Live upload, replacement, and old-file deletion are verified locally; `IMAGEKIT_PRIVATE_KEY` is intentionally omitted on the public demo deployment to prevent storage abuse.
 
 ### Repository Structure
 
@@ -269,7 +283,8 @@ npm run build
 - **Task-scoped activity history:** `TaskActivity` records are deleted when their parent task is deleted; this is not an immutable compliance audit log.
 - **Access token window after logout:** Because access tokens are stateless JWTs, a copied raw access token remains valid until its `15m` expiration after logout (refresh tokens are revoked immediately; deactivation and password changes also invalidate access tokens immediately via `tokenVersion` and `passwordChangedAt`).
 - **Minor login timing difference:** Unknown emails currently return without running a dummy bcrypt comparison.
-- **ImageKit avatar storage (optional):** Validated locally with real `IMAGEKIT_PRIVATE_KEY` credentials (upload, HTTPS retrieval, replacement, and old-file deletion) using `@imagekit/nodejs` v7. When omitted, validation/magic-byte inspection/2 MB cap still run and uploads return a graceful `503` with initials fallback.
+- **ImageKit avatar storage (optional):** Validated locally with real `IMAGEKIT_PRIVATE_KEY` credentials (upload, HTTPS retrieval, replacement, and old-file deletion) using `@imagekit/nodejs` v7. Intentionally omitted on the public demo deployment, where uploads return a graceful `503` with initials fallback.
+- **Free-tier cold starts & restarts:** On Render Free, the API spins down after ~15 minutes of inactivity (30–60s first wake-up) and may occasionally return a brief transient `502` during a service restart before automatically recovering.
 - **Cross-tab refresh coordination:** Single-flight refresh coordinates simultaneous requests within one browser tab, not across multiple open tabs.
 - **Kanban column cap:** Each column displays up to 100 tasks; List view supports full server-side pagination and filtering.
 
