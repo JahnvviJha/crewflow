@@ -1,0 +1,1532 @@
+openapi: 3.0.3
+info:
+  title: CrewFlow API
+  version: 0.1.0
+  description: |
+    REST API for **CrewFlow**, an Employee & Task Management Platform.
+
+    ### Authentication
+    CrewFlow uses **HTTP-only cookie authentication** with dual JWTs:
+    - `accessToken` cookie (short-lived, default `15m`) for protected endpoints.
+    - `refreshToken` cookie (longer-lived, default `7d`) rotated atomically on `POST /api/auth/refresh` and stored as a SHA-256 hash on the employee document (single refresh session per employee in v1).
+
+    ### CSRF & Origin Protection
+    Cookie-authenticated state-changing requests (`POST`, `PUT`, `PATCH`, `DELETE`) are validated against `CORS_ORIGINS`. Browser-like requests omitting both `Origin` and `Referer` (unless `Sec-Fetch-Site: same-origin`) are rejected with `403`.
+
+    ### First-Login Password Policy
+    Newly onboarded employees start with `mustChangePassword: true`. Until changed via `PATCH /api/auth/change-password`, ordinary protected routes return `403`.
+
+    ### Notable v1 Design Notes
+    - Task department info is derived from the assigned employee's **current** department membership (not historical).
+    - `TaskActivity` is task-scoped activity history deleted alongside its parent task (not an immutable compliance audit log).
+    - Employees are deactivated/reactivated rather than hard-deleted.
+    - Local standalone MongoDB has no multi-document transactions.
+servers:
+  - url: http://localhost:4000
+    description: Local development server
+
+tags:
+  - name: Health
+    description: Server and database connectivity checks
+  - name: Auth
+    description: Cookie-based login, refresh rotation, logout, session restore, and password changes
+  - name: Departments
+    description: Department directory, membership counts, manager assignment, and guarded deletion
+  - name: Employees
+    description: Admin employee onboarding/lifecycle and self-profile management including avatar upload
+  - name: Tasks
+    description: Task CRUD, Kanban board, analytics, status transitions, reassignment, and activity history
+  - name: Comments
+    description: Task-scoped comments with current-access authorization
+  - name: Dashboard
+    description: Role-aware workspace summary statistics
+
+components:
+  securitySchemes:
+    accessCookie:
+      type: apiKey
+      in: cookie
+      name: accessToken
+      description: HTTP-only JWT access token cookie set on login/refresh/password change.
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: refreshToken
+      description: HTTP-only JWT refresh token cookie rotated on every refresh.
+
+  parameters:
+    ObjectIdParam:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-fA-F0-9]{24}$'
+      description: MongoDB ObjectId (24 hex characters).
+    PageParam:
+      name: page
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    LimitParam:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  schemas:
+    FieldError:
+      type: object
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+    ErrorEnvelope:
+      type: object
+      required: [success, statusCode, message, errors]
+      properties:
+        success:
+          type: boolean
+          example: false
+        statusCode:
+          type: integer
+          example: 400
+        message:
+          type: string
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldError'
+    Pagination:
+      type: object
+      properties:
+        total:
+          type: integer
+        page:
+          type: integer
+        limit:
+          type: integer
+        totalPages:
+          type: integer
+    DepartmentSummary:
+      type: object
+      nullable: true
+      properties:
+        _id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        manager:
+          type: string
+          nullable: true
+    UserSummary:
+      type: object
+      nullable: true
+      properties:
+        _id:
+          type: string
+        name:
+          type: string
+        jobTitle:
+          type: string
+        avatar:
+          type: string
+        role:
+          type: string
+          enum: [admin, employee]
+        status:
+          type: string
+          enum: [active, inactive]
+    Employee:
+      type: object
+      properties:
+        _id:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum: [admin, employee]
+        jobTitle:
+          type: string
+        bio:
+          type: string
+        avatar:
+          type: string
+        department:
+          $ref: '#/components/schemas/DepartmentSummary'
+        status:
+          type: string
+          enum: [active, inactive]
+        mustChangePassword:
+          type: boolean
+        joiningDate:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    DepartmentManager:
+      type: object
+      nullable: true
+      properties:
+        _id:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+          description: Included for admins only.
+        jobTitle:
+          type: string
+        avatar:
+          type: string
+        status:
+          type: string
+          enum: [active, inactive]
+    Department:
+      type: object
+      properties:
+        _id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        manager:
+          $ref: '#/components/schemas/DepartmentManager'
+        memberCount:
+          type: integer
+        activeMemberCount:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    DepartmentDetail:
+      allOf:
+        - $ref: '#/components/schemas/Department'
+        - type: object
+          properties:
+            members:
+              type: array
+              items:
+                type: object
+                properties:
+                  _id:
+                    type: string
+                  name:
+                    type: string
+                  email:
+                    type: string
+                    description: Included for admins only.
+                  joiningDate:
+                    type: string
+                    format: date-time
+                    description: Included for admins only.
+                  jobTitle:
+                    type: string
+                  avatar:
+                    type: string
+                  status:
+                    type: string
+                    enum: [active, inactive]
+    Task:
+      type: object
+      properties:
+        _id:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        status:
+          type: string
+          enum: [todo, in-progress, completed]
+        priority:
+          type: string
+          enum: [low, medium, high]
+        assignedTo:
+          $ref: '#/components/schemas/UserSummary'
+        assigneeInactive:
+          type: boolean
+        department:
+          type: object
+          nullable: true
+          description: Derived from assigned employee's current department.
+          properties:
+            _id:
+              type: string
+            name:
+              type: string
+        createdBy:
+          $ref: '#/components/schemas/UserSummary'
+        dueDate:
+          type: string
+          format: date-time
+          nullable: true
+        completedAt:
+          type: string
+          format: date-time
+          nullable: true
+        isOverdue:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    TaskSummary:
+      type: object
+      properties:
+        total:
+          type: integer
+        completed:
+          type: integer
+        pending:
+          type: integer
+        overdue:
+          type: integer
+        completionRate:
+          type: integer
+          minimum: 0
+          maximum: 100
+        byStatus:
+          type: object
+          properties:
+            todo:
+              type: integer
+            inProgress:
+              type: integer
+            completed:
+              type: integer
+        byPriority:
+          type: object
+          properties:
+            low:
+              type: integer
+            medium:
+              type: integer
+            high:
+              type: integer
+        inactiveAssigneeTasks:
+          type: integer
+          description: Included for admins only.
+    TaskComment:
+      type: object
+      properties:
+        _id:
+          type: string
+        task:
+          type: string
+        author:
+          $ref: '#/components/schemas/UserSummary'
+        body:
+          type: string
+          maxLength: 1000
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    TaskActivity:
+      type: object
+      properties:
+        _id:
+          type: string
+        task:
+          type: string
+        actor:
+          $ref: '#/components/schemas/UserSummary'
+        action:
+          type: string
+          enum:
+            - created
+            - updated
+            - status_changed
+            - priority_changed
+            - reassigned
+            - due_date_changed
+            - comment_added
+            - comment_deleted
+        field:
+          type: string
+        fromValue:
+          type: string
+        toValue:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+  responses:
+    BadRequest:
+      description: Validation failed or malformed input.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Unauthorized:
+      description: Missing, invalid, expired, or revoked authentication token.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Forbidden:
+      description: Insufficient role/ownership permission, pending password change, or CSRF/origin rejection.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    NotFound:
+      description: Requested resource was not found.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Conflict:
+      description: Resource conflict (e.g., duplicate email/department, department in use, last active admin).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    RateLimited:
+      description: Too many requests.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ServiceUnavailable:
+      description: External service or database unavailable (e.g., ImageKit not configured).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+
+paths:
+  /api/health:
+    get:
+      tags: [Health]
+      summary: Check API and MongoDB connectivity
+      responses:
+        '200':
+          description: API and database connected.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  statusCode:
+                    type: integer
+                    example: 200
+                  message:
+                    type: string
+                  data:
+                    type: object
+                    properties:
+                      status:
+                        type: string
+                        example: ok
+                      environment:
+                        type: string
+                      database:
+                        type: string
+                        example: connected
+                      uptimeSeconds:
+                        type: integer
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Authenticate with email and password
+      description: Sets HTTP-only `accessToken` and `refreshToken` cookies. No public registration exists.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+      responses:
+        '200':
+          description: Logged in successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    $ref: '#/components/schemas/Employee'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /api/auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Rotate refresh token and issue new access/refresh cookies
+      security:
+        - refreshCookie: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Session refreshed successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    $ref: '#/components/schemas/Employee'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Invalidate stored refresh token and clear auth cookies
+      responses:
+        '200':
+          description: Logged out successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data: { nullable: true }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      summary: Restore the authenticated employee session
+      description: Allowed even when `mustChangePassword` is `true`.
+      security:
+        - accessCookie: []
+      responses:
+        '200':
+          description: Current user fetched.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    $ref: '#/components/schemas/Employee'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/auth/change-password:
+    patch:
+      tags: [Auth]
+      summary: Change the authenticated employee's password
+      description: |
+        Allowed when `mustChangePassword` is `true`. Verifies current password, clears `mustChangePassword`,
+        enforces password rules including the bcrypt 72-byte UTF-8 ceiling, invalidates prior refresh sessions,
+        and rotates auth cookies.
+      security:
+        - accessCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword]
+              properties:
+                currentPassword:
+                  type: string
+                newPassword:
+                  type: string
+                  minLength: 8
+      responses:
+        '200':
+          description: Password changed successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    $ref: '#/components/schemas/Employee'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/departments:
+    get:
+      tags: [Departments]
+      summary: List departments with live member counts
+      description: Admins see all departments; employees see only their own department.
+      security:
+        - accessCookie: []
+      parameters:
+        - name: search
+          in: query
+          schema: { type: string }
+          description: Case-insensitive department name filter (regex-escaped).
+      responses:
+        '200':
+          description: Departments fetched successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Department'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+    post:
+      tags: [Departments]
+      summary: Create a department (admin only)
+      description: Managers cannot be assigned on creation; assign an employee first, then PATCH manager.
+      security:
+        - accessCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 2, maxLength: 80 }
+                description: { type: string, maxLength: 400 }
+                manager: { type: string, nullable: true }
+      responses:
+        '201':
+          description: Department created successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 201 }
+                  message: { type: string }
+                  data:
+                    $ref: '#/components/schemas/Department'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/departments/{id}:
+    get:
+      tags: [Departments]
+      summary: Get department details and members
+      description: Admins can view any department; employees can only view their own (active members only, no emails).
+      security:
+        - accessCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ObjectIdParam'
+      responses:
+        '200':
+          description: Department fetched successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    $ref: '#/components/schemas/DepartmentDetail'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+    patch:
+      tags: [Departments]
+      summary: Update department details or manager (admin only)
+      description: Manager must be an active employee belonging to this department, or `null` to unassign.
+      security:
+        - accessCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ObjectIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 2, maxLength: 80 }
+                description: { type: string, maxLength: 400 }
+                manager: { type: string, nullable: true }
+      responses:
+        '200':
+          description: Department updated successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    $ref: '#/components/schemas/Department'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+    delete:
+      tags: [Departments]
+      summary: Delete an empty department (admin only)
+      description: Blocked with `409 Conflict` if any active or inactive employee references this department.
+      security:
+        - accessCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ObjectIdParam'
+      responses:
+        '200':
+          description: Department deleted successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    type: object
+                    properties:
+                      deletedId: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/employees:
+    get:
+      tags: [Employees]
+      summary: List employees with search, filters, and pagination (admin only)
+      security:
+        - accessCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: role
+          in: query
+          schema: { type: string, enum: [admin, employee] }
+        - name: status
+          in: query
+          schema: { type: string, enum: [active, inactive] }
+        - name: department
+          in: query
+          schema: { type: string }
+          description: Department ObjectId or `"unassigned"`.
+      responses:
+        '200':
+          description: Employees fetched successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    type: object
+                    properties:
+                      employees:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Employee'
+                      pagination:
+                        $ref: '#/components/schemas/Pagination'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+    post:
+      tags: [Employees]
+      summary: Onboard a new employee with temporary password (admin only)
+      description: 'Sets `mustChangePassword: true` and `status: "active"`.'
+      security:
+        - accessCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, temporaryPassword]
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 2, maxLength: 80 }
+                email: { type: string, format: email }
+                temporaryPassword: { type: string, minLength: 8 }
+                role: { type: string, enum: [admin, employee], default: employee }
+                jobTitle: { type: string, maxLength: 80 }
+                bio: { type: string, maxLength: 400 }
+                department: { type: string, nullable: true }
+                joiningDate: { type: string, format: date-time }
+      responses:
+        '201':
+          description: Employee created successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 201 }
+                  message: { type: string }
+                  data:
+                    $ref: '#/components/schemas/Employee'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/employees/me:
+    patch:
+      tags: [Employees]
+      summary: Update own permitted profile fields
+      description: Allowlisted to `name` and `bio` only. Restricted fields (`role`, `status`, `department`) are rejected with `400`.
+      security:
+        - accessCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 2, maxLength: 80 }
+                bio: { type: string, maxLength: 400 }
+      responses:
+        '200':
+          description: Profile updated successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    $ref: '#/components/schemas/Employee'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/employees/me/avatar:
+    post:
+      tags: [Employees]
+      summary: Upload or replace own avatar image
+      description: |
+        Accepts JPEG, PNG, or WebP up to 2 MB under field `avatar`. Validates both MIME type and binary magic-byte signatures.
+        Returns `503` when ImageKit credentials are not configured on the server.
+      security:
+        - accessCookie: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [avatar]
+              properties:
+                avatar:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: Avatar updated successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    $ref: '#/components/schemas/Employee'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413':
+          description: Avatar image exceeds 2 MB limit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /api/employees/{id}:
+    get:
+      tags: [Employees]
+      summary: Get employee profile by ID
+      description: Admins can view any employee; employees can only view themselves.
+      security:
+        - accessCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ObjectIdParam'
+      responses:
+        '200':
+          description: Employee fetched successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    $ref: '#/components/schemas/Employee'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+    patch:
+      tags: [Employees]
+      summary: Update employee details, department, role, or active status (admin only)
+      description: |
+        Protects the last active administrator from deactivation or demotion (`409`).
+        Deactivation invalidates the employee's refresh session and increments `tokenVersion` so existing access tokens stop working.
+        Clears stale `Department.manager` references when a manager is deactivated or reassigned away.
+      security:
+        - accessCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ObjectIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 2, maxLength: 80 }
+                jobTitle: { type: string, maxLength: 80 }
+                bio: { type: string, maxLength: 400 }
+                department: { type: string, nullable: true }
+                role: { type: string, enum: [admin, employee] }
+                status: { type: string, enum: [active, inactive] }
+                joiningDate: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Employee updated successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    $ref: '#/components/schemas/Employee'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /api/tasks/kanban:
+    get:
+      tags: [Tasks]
+      summary: Fetch tasks grouped into Kanban columns
+      description: Capped at 100 tasks per column. Employees only receive tasks assigned to them.
+      security:
+        - accessCookie: []
+      responses:
+        '200':
+          description: Kanban board fetched successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    type: object
+                    properties:
+                      todo:
+                        type: array
+                        items: { $ref: '#/components/schemas/Task' }
+                      inProgress:
+                        type: array
+                        items: { $ref: '#/components/schemas/Task' }
+                      completed:
+                        type: array
+                        items: { $ref: '#/components/schemas/Task' }
+                      limitPerColumn:
+                        type: integer
+                        example: 100
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/tasks/analytics:
+    get:
+      tags: [Tasks]
+      summary: Fetch task status, priority, completion, and overdue counts
+      description: Admins see workspace totals; employees see only their own assigned task totals.
+      security:
+        - accessCookie: []
+      responses:
+        '200':
+          description: Task analytics fetched successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    $ref: '#/components/schemas/TaskSummary'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/tasks:
+    get:
+      tags: [Tasks]
+      summary: List tasks with search, filtering, sorting, and pagination
+      description: 'Employees are always scoped to `assignedTo = currentUser._id`, applied after user-supplied query filters.'
+      security:
+        - accessCookie: []
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+        - name: search
+          in: query
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string, enum: [todo, in-progress, completed] }
+        - name: priority
+          in: query
+          schema: { type: string, enum: [low, medium, high] }
+        - name: assignedTo
+          in: query
+          schema: { type: string }
+          description: Admin-only assignee ObjectId filter.
+        - name: overdue
+          in: query
+          schema: { type: string, enum: ['true', 'false'] }
+          description: Evaluated against UTC start-of-day.
+        - name: inactiveAssignee
+          in: query
+          schema: { type: string, enum: ['true', 'false'] }
+          description: Admin-only filter for tasks assigned to inactive employees.
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [createdAt, dueDate, priority, status, title]
+            default: createdAt
+        - name: sortOrder
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+      responses:
+        '200':
+          description: Tasks fetched successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    type: object
+                    properties:
+                      tasks:
+                        type: array
+                        items: { $ref: '#/components/schemas/Task' }
+                      pagination:
+                        $ref: '#/components/schemas/Pagination'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+    post:
+      tags: [Tasks]
+      summary: Create a task (admin only)
+      security:
+        - accessCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, assignedTo]
+              additionalProperties: false
+              properties:
+                title: { type: string, minLength: 2, maxLength: 120 }
+                description: { type: string, maxLength: 1000 }
+                status: { type: string, enum: [todo, in-progress, completed], default: todo }
+                priority: { type: string, enum: [low, medium, high], default: medium }
+                assignedTo: { type: string }
+                dueDate: { type: string, format: date-time, nullable: true }
+      responses:
+        '201':
+          description: Task created successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 201 }
+                  message: { type: string }
+                  data:
+                    $ref: '#/components/schemas/Task'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/tasks/{id}:
+    get:
+      tags: [Tasks]
+      summary: Get task details by ID
+      security:
+        - accessCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ObjectIdParam'
+      responses:
+        '200':
+          description: Task fetched successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    $ref: '#/components/schemas/Task'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+    patch:
+      tags: [Tasks]
+      summary: Update task details (admin only)
+      security:
+        - accessCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ObjectIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                title: { type: string, minLength: 2, maxLength: 120 }
+                description: { type: string, maxLength: 1000 }
+                status: { type: string, enum: [todo, in-progress, completed] }
+                priority: { type: string, enum: [low, medium, high] }
+                assignedTo: { type: string }
+                dueDate: { type: string, format: date-time, nullable: true }
+      responses:
+        '200':
+          description: Task updated successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    $ref: '#/components/schemas/Task'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+    delete:
+      tags: [Tasks]
+      summary: Delete a task and its task-scoped comments/activities (admin only)
+      security:
+        - accessCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ObjectIdParam'
+      responses:
+        '200':
+          description: Task deleted successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    type: object
+                    properties:
+                      deletedId: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/tasks/{id}/status:
+    patch:
+      tags: [Tasks]
+      summary: Update only a task's status
+      description: Admins can update any task; employees can update only tasks currently assigned to them.
+      security:
+        - accessCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ObjectIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              additionalProperties: false
+              properties:
+                status:
+                  type: string
+                  enum: [todo, in-progress, completed]
+      responses:
+        '200':
+          description: Task status updated successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    $ref: '#/components/schemas/Task'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/tasks/{id}/assign:
+    patch:
+      tags: [Tasks]
+      summary: Reassign a task to an active employee (admin only)
+      security:
+        - accessCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ObjectIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [assignedTo]
+              additionalProperties: false
+              properties:
+                assignedTo: { type: string }
+      responses:
+        '200':
+          description: Task assigned successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    $ref: '#/components/schemas/Task'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/tasks/{id}/comments:
+    get:
+      tags: [Comments]
+      summary: List comments for an accessible task
+      security:
+        - accessCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ObjectIdParam'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Comments fetched successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    type: object
+                    properties:
+                      comments:
+                        type: array
+                        items: { $ref: '#/components/schemas/TaskComment' }
+                      pagination:
+                        $ref: '#/components/schemas/Pagination'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+    post:
+      tags: [Comments]
+      summary: Post a comment on an accessible task
+      security:
+        - accessCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ObjectIdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              additionalProperties: false
+              properties:
+                body: { type: string, minLength: 1, maxLength: 1000 }
+      responses:
+        '201':
+          description: Comment created successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 201 }
+                  message: { type: string }
+                  data:
+                    $ref: '#/components/schemas/TaskComment'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/comments/{commentId}:
+    delete:
+      tags: [Comments]
+      summary: Delete a comment
+      description: Requires current access to the parent task AND either author ownership or admin role.
+      security:
+        - accessCookie: []
+      parameters:
+        - name: commentId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-fA-F0-9]{24}$'
+      responses:
+        '200':
+          description: Comment deleted successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    type: object
+                    properties:
+                      deletedId: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/tasks/{id}/activities:
+    get:
+      tags: [Tasks]
+      summary: List server-generated activity history for an accessible task
+      description: Ordered newest-first. Deleted when its parent task is deleted.
+      security:
+        - accessCookie: []
+      parameters:
+        - $ref: '#/components/parameters/ObjectIdParam'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Task activities fetched successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    type: object
+                    properties:
+                      activities:
+                        type: array
+                        items: { $ref: '#/components/schemas/TaskActivity' }
+                      pagination:
+                        $ref: '#/components/schemas/Pagination'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/dashboard/stats:
+    get:
+      tags: [Dashboard]
+      summary: Fetch role-appropriate dashboard metrics and task lists
+      description: Admins receive organization headcount, department count, and task lists. Employees receive only their assigned tasks.
+      security:
+        - accessCookie: []
+      responses:
+        '200':
+          description: Dashboard stats fetched successfully.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  statusCode: { type: integer, example: 200 }
+                  message: { type: string }
+                  data:
+                    type: object
+                    properties:
+                      role: { type: string, enum: [admin, employee] }
+                      employees:
+                        type: object
+                        description: Admin only.
+                        properties:
+                          total: { type: integer }
+                          active: { type: integer }
+                          inactive: { type: integer }
+                      departments:
+                        type: object
+                        description: Admin only.
+                        properties:
+                          total: { type: integer }
+                      tasks:
+                        $ref: '#/components/schemas/TaskSummary'
+                      recentTasks:
+                        type: array
+                        items: { $ref: '#/components/schemas/Task' }
+                      upcomingTasks:
+                        type: array
+                        items: { $ref: '#/components/schemas/Task' }
+                      overdueTasks:
+                        type: array
+                        items: { $ref: '#/components/schemas/Task' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
