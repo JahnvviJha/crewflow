@@ -7,7 +7,7 @@
 - **Web App:** https://crewflow-five.vercel.app/
 - **API Docs (Swagger UI):** https://crewflow-api.onrender.com/api/docs/
 
-> **Access & Free-Tier Notes:** CrewFlow has no public registration and publishes no real administrator or employee passwords. Once enabled on the live deployment, visitors will be able to use one-click **Admin Demo** and **Employee Demo** buttons on the sign-in page backed by short-lived (`30m`), access-only HTTP-only cookie sessions (**no refresh tokens**), server-enforced read-only access (`403` on mutations), and an environment-controlled `DEMO_MODE_ENABLED` kill switch. Private non-demo administrator accounts are hidden from demo responses. Hosted on free tiers (**Vercel Hobby**, **Render Free**, **MongoDB Atlas M0**), so the first request after ~15 minutes of inactivity may take 30–60 seconds to wake (or briefly return a transient `502` while Render restarts). Avatar uploads are intentionally disabled on the public deployment (returning `503` with initials fallback).
+> **Live Read-Only Demo & Free-Tier Notes:** CrewFlow has no public registration and publishes no real administrator or employee passwords. Visitors can click **Admin Demo** or **Employee Demo** directly on the sign-in page without credentials or registration to explore fictional sample data via short-lived (`30m`), access-only HTTP-only cookie sessions (**no refresh tokens**). All write operations are blocked server-side (`403`), private non-demo administrator accounts are hidden from demo responses, and `DEMO_MODE_ENABLED=false` acts as an instant kill switch. Hosted on free tiers (**Vercel Hobby**, **Render Free**, **MongoDB Atlas M0**), so the first request after ~15 minutes of inactivity may take 30–60 seconds to wake (or briefly return a transient `502` while Render restarts). Avatar uploads are intentionally disabled on the public deployment (returning `503` with initials fallback).
 
 ---
 
@@ -41,8 +41,8 @@ Small teams often track staff directories, department ownership, and task progre
 - **Concurrent-safe optimistic UI updates** on Kanban status changes with per-task rollback so a failed request reverts only that card without overwriting simultaneous moves of other tasks.
 - **Single-flight token refresh interceptor** coordinating concurrent `401` responses into one `POST /api/auth/refresh` request while guarding against infinite loops and mid-refresh logouts.
 - **Read-only public demo mode (feature-flagged):** `POST /api/auth/demo-login` (when `DEMO_MODE_ENABLED=true`) issues short-lived (`30m`) access-only JWT cookies (`typ: "demo_access"`, `demo: true`, no refresh token, zero DB writes on login) for dedicated `isDemo: true` accounts. `requireWritableSession` blocks every non-safe HTTP method (`403`), shared visibility filters redact private non-demo admins across all demo read paths, and disabling `DEMO_MODE_ENABLED` immediately invalidates active demo sessions.
-- **Route-level code splitting** using `React.lazy` and `Suspense` (entry JS bundle reduced from 625.02 kB to 469.91 kB, ~24.8% smaller raw / ~20.2% smaller gzip vs 192.58 kB → 153.60 kB).
-- **OpenAPI 3.0.3 & Swagger UI** generated from `backend/docs/openapi.yaml` (32 documented operations) and served at `/api/docs`.
+- **Route-level code splitting** using `React.lazy` and `Suspense` (initial JS bundle reduced from `625.02 kB` to `469.91 kB` raw — **24.8% smaller** — and `192.58 kB` to `153.60 kB` gzip — **20.2% smaller**, based on comparable local Vite builds).
+- **Automated backend testing & OpenAPI docs:** **63 passing backend tests** (`node:test` + Supertest, `11` suites on an isolated test database) and **32 documented OpenAPI 3.0.3 operations** served with Swagger UI at `/api/docs`.
 
 ---
 
