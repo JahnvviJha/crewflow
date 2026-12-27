@@ -2,7 +2,14 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const request = require("supertest");
 
+const { EventEmitter } = require("node:events");
 const { loadEnv } = require("../src/config/env");
+const {
+  DEFAULT_SERVER_SELECTION_TIMEOUT_MS,
+  registerDbListeners,
+  sanitizeDbErrorMessage,
+  connectDB,
+} = require("../src/config/db");
 const { createApp } = require("../src/app");
 const ApiError = require("../src/utils/ApiError");
 const ApiResponse = require("../src/utils/ApiResponse");
@@ -159,6 +166,48 @@ describe("Test database isolation guard", () => {
           "mongodb://127.0.0.1:27017/crewflow_test"
         ),
       /must differ from MONGO_URL/
+    );
+  });
+});
+
+describe("Database connection lifecycle listeners and sanitization", () => {
+  it("uses 15s default serverSelectionTimeoutMS and rejects missing URI", async () => {
+    assert.equal(DEFAULT_SERVER_SELECTION_TIMEOUT_MS, 15000);
+    await assert.rejects(() => connectDB(""), /Database connection URI is required/);
+  });
+
+  it("registers error/disconnected/reconnected listeners once and sanitizes URIs", () => {
+    const fakeConn = new EventEmitter();
+    const logs = { error: [], warn: [], log: [] };
+    const logger = {
+      error: (msg) => logs.error.push(msg),
+      warn: (msg) => logs.warn.push(msg),
+      log: (msg) => logs.log.push(msg),
+    };
+
+    assert.equal(registerDbListeners(fakeConn, { logger }), true);
+    // Repeated registration must be a no-op (no duplicate listeners/logs).
+    assert.equal(registerDbListeners(fakeConn, { logger }), false);
+    assert.equal(fakeConn.listenerCount("error"), 1);
+    assert.equal(fakeConn.listenerCount("disconnected"), 1);
+    assert.equal(fakeConn.listenerCount("reconnected"), 1);
+
+    // Emitting error must log cleanly (sanitizing credentials) instead of crashing.
+    fakeConn.emit(
+      "error",
+      new Error("Failed connecting to mongodb+srv://alice:secret@cluster.mongodb.net/crewflow_demo?authSource=admin")
+    );
+    fakeConn.emit("disconnected");
+    fakeConn.emit("reconnected");
+
+    assert.equal(logs.error.length, 1);
+    assert.doesNotMatch(logs.error[0], /alice:secret/);
+    assert.match(logs.error[0], /\[REDACTED_MONGO_URI\]/);
+    assert.equal(logs.warn.length, 1);
+    assert.equal(logs.log.length, 1);
+    assert.equal(
+      sanitizeDbErrorMessage(new Error("mongodb://u:p@127.0.0.1:27017/db")),
+      "[REDACTED_MONGO_URI]"
     );
   });
 });
