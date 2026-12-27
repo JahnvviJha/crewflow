@@ -22,6 +22,8 @@ info:
     - Employees are deactivated/reactivated rather than hard-deleted.
     - Local standalone MongoDB has no multi-document transactions.
 servers:
+  - url: /
+    description: Current server
   - url: http://localhost:4000
     description: Local development server
 

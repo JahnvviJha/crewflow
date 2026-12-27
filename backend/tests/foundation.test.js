@@ -323,5 +323,36 @@ describe("Express foundation HTTP behavior", () => {
       healthRes.headers["content-security-policy"] || "",
       /script-src 'self'(;|$)/
     );
+    assert.equal(specRes.body.servers[0].url, "/");
+    assert.equal(specRes.body.servers[1].url, "http://localhost:4000");
+  });
+
+  it("enables single-hop trust proxy only in production and isolates client IPs for rate limiting", async () => {
+    const devApp = buildTestApp({ nodeEnv: "development", isProduction: false });
+    assert.equal(devApp.get("trust proxy"), false);
+
+    const prodApp = buildTestApp({
+      nodeEnv: "production",
+      isProduction: true,
+      rateLimit: { limit: 1, windowMs: 60_000 },
+    });
+    assert.equal(prodApp.get("trust proxy"), 1);
+
+    // Client A exhausts its 1-request quota (spoofed leftmost IP is ignored by 1-hop trust).
+    const firstA = await request(prodApp)
+      .get("/api/health")
+      .set("X-Forwarded-For", "198.51.100.99, 203.0.113.10");
+    assert.equal(firstA.status, 503); // DB disconnected in unit test, not rate-limited
+
+    const secondA = await request(prodApp)
+      .get("/api/health")
+      .set("X-Forwarded-For", "198.51.100.1, 203.0.113.10");
+    assert.equal(secondA.status, 429);
+
+    // Client B still has its own independent quota.
+    const firstB = await request(prodApp)
+      .get("/api/health")
+      .set("X-Forwarded-For", "203.0.113.20");
+    assert.equal(firstB.status, 503);
   });
 });

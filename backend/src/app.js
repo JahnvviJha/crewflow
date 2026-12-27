@@ -24,6 +24,12 @@ function createApp(config) {
   const app = express();
   const allowedOrigins = new Set(config.corsOrigins || []);
 
+  if (config.isProduction) {
+    // Render terminates TLS behind a single reverse-proxy hop; trusting 1 hop
+    // lets express-rate-limit key by client IP without trusting spoofed chains.
+    app.set("trust proxy", 1);
+  }
+
   app.use(helmet());
 
   app.use(
